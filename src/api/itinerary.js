@@ -5,13 +5,16 @@ import {
   collection,
   setDoc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   updateDoc,
   deleteDoc,
   query,
   where,
   serverTimestamp,
   writeBatch,
+  runTransaction,
 } from 'firebase/firestore';
 import {
   assertCurrentTripWritable,
@@ -296,6 +299,105 @@ export const bulkPatchItineraryCoordinates = async (items) => {
   await batch.commit();
   await updateGlobalVersion();
   return { status: 200, updated: items.length };
+};
+
+export const getItineraryAIFillSnapshot = async (tripId) => {
+  if (!tripId || (await resolveTripId()) !== tripId) {
+    throw new Error('請重新選擇要編輯的旅程。');
+  }
+  const version = await getDocFromServer(getTripMetadataRef(tripId, 'travel'));
+  const [entries, config] = await Promise.all([
+    getDocsFromServer(getTripCollectionRef(tripId, 'itinerary')),
+    getDocFromServer(getTripDayConfigRef(tripId)),
+  ]);
+  if (entries.empty) {
+    const legacyItems = await getDocsFromServer(
+      query(collection(db, 'itinerary'), where('tripId', '==', tripId))
+    );
+    if (!legacyItems.empty) {
+      throw new Error('這趟旅程仍使用舊版行程資料，請先遷移至目前旅程。');
+    }
+  }
+
+  return {
+    tripId,
+    version: version.data()?.lastUpdate ?? 0,
+    items: entries.docs.map((entry) => ({ ...entry.data(), id: entry.id })),
+    dayConfigs: config.data()?.list || [],
+  };
+};
+
+export const applyItineraryAIFill = async ({
+  snapshot,
+  changes,
+  dayStarts,
+}) => {
+  const { tripId, version } = snapshot;
+  const tripRef = doc(db, 'trips', tripId);
+  const versionRef = getTripMetadataRef(tripId, 'travel');
+  const configRef = getTripDayConfigRef(tripId);
+  const entries = changes.map((change) => ({
+    ...change,
+    ref: getTripDocRef(tripId, 'itinerary', change.id),
+  }));
+  const stale = () => new Error('行程或日期已更新，請重新產生預覽後再套用。');
+
+  await runTransaction(db, async (transaction) => {
+    if ((await resolveTripId()) !== tripId)
+      throw new Error('旅程已切換，請重新開啟 AI 填入。');
+    const [trip, metadata, config, ...documents] = await Promise.all([
+      transaction.get(tripRef),
+      transaction.get(versionRef),
+      transaction.get(configRef),
+      ...entries.map(({ ref }) => transaction.get(ref)),
+    ]);
+    if (!trip.exists() || trip.data()?.status === 'archived') {
+      throw new Error('找不到可編輯的旅程。');
+    }
+    const latestVersion = metadata.data()?.lastUpdate ?? 0;
+    const dayConfigs = config.data()?.list || [];
+    if (
+      latestVersion !== version ||
+      JSON.stringify(dayConfigs) !== JSON.stringify(snapshot.dayConfigs)
+    )
+      throw stale();
+    entries.forEach(({ current, id }, index) => {
+      const doc = documents[index];
+      if (current) {
+        if (
+          !doc.exists() ||
+          JSON.stringify({ ...doc.data(), id }) !== JSON.stringify(current)
+        )
+          throw stale();
+      } else if (doc.exists()) {
+        throw stale();
+      }
+    });
+
+    for (const { ref, current, fields } of entries) {
+      const data = { ...fields, tripId, updatedAt: serverTimestamp() };
+      if (current) transaction.update(ref, data);
+      else transaction.set(ref, data);
+    }
+    if (dayStarts.length) {
+      const startByDay = new Map(
+        dayStarts.map(({ day, start }) => [day, start])
+      );
+      transaction.update(configRef, {
+        list: dayConfigs.map((day) =>
+          startByDay.has(Number(day.day))
+            ? { ...day, start: startByDay.get(Number(day.day)) }
+            : day
+        ),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    transaction.set(
+      versionRef,
+      { lastUpdate: Math.max(Date.now(), Number(latestVersion) + 1 || 0) },
+      { merge: true }
+    );
+  });
 };
 
 // ==========================================

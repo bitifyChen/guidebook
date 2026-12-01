@@ -1,6 +1,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
+import AdminDrawer from '@/components/admin/shared/AdminDrawer.vue';
+import AdminItineraryAIFill from './AdminItineraryAIFill.vue';
 import {
   Braces,
   Check,
@@ -8,7 +10,7 @@ import {
   ClipboardCheck,
   RefreshCw,
   Wand2,
-  X,
+  Sparkles,
 } from 'lucide-vue-next';
 import {
   buildDayItineraryJson,
@@ -21,9 +23,11 @@ const props = defineProps({
   items: { type: Array, default: () => [] },
   dayOptions: { type: Array, default: () => [] },
   selectedDay: { type: Number, default: 1 },
+  trip: { type: Object, default: null },
+  aiDisabled: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['update:open', 'apply-json']);
+const emit = defineEmits(['update:open', 'apply-json', 'ai-applied']);
 
 const panelOpen = computed({
   get: () => props.open,
@@ -34,6 +38,15 @@ const mode = ref('day');
 const day = ref(props.selectedDay || 1);
 const jsonText = ref('');
 const parseError = ref('');
+const tab = ref('json');
+const aiVisited = ref(false);
+const aiBusy = ref(false);
+const aiDirty = ref(false);
+
+const openAIFill = () => {
+  aiVisited.value = true;
+  tab.value = 'ai';
+};
 
 const dayChoices = computed(() =>
   props.dayOptions.length
@@ -64,8 +77,11 @@ const copyText = async (value, successMessage) => {
       textarea.style.opacity = '0';
       document.body.appendChild(textarea);
       textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
+      try {
+        if (!document.execCommand('copy')) throw new Error('Copy failed');
+      } finally {
+        textarea.remove();
+      }
     }
     ElMessage.success(successMessage);
   } catch {
@@ -122,7 +138,14 @@ watch(
 watch(
   () => panelOpen.value,
   (value) => {
-    if (value) seedFromSource();
+    if (value) {
+      seedFromSource();
+    } else {
+      tab.value = 'json';
+      aiVisited.value = false;
+      aiDirty.value = false;
+      aiBusy.value = false;
+    }
   }
 );
 
@@ -132,52 +155,70 @@ watch([mode, day], () => {
 </script>
 
 <template>
-  <div class="itinerary-json-shell" :class="{ open: panelOpen }">
-    <button type="button" class="json-fab" @click="panelOpen = !panelOpen">
-      <Braces :size="18" />
-      <span>JSON 模式</span>
-    </button>
+  <button type="button" class="json-button shadow-sm" @click="panelOpen = true">
+    <Braces :size="16" /> JSON 模式
+  </button>
 
-    <Teleport to="body">
-      <div v-if="panelOpen" class="json-portal">
-        <aside class="json-panel">
-          <header class="json-header">
-            <div>
-              <p class="eyebrow">AI 編輯助手</p>
-              <h3>行程 JSON</h3>
-            </div>
+  <AdminDrawer
+    v-model="panelOpen"
+    title="行程 JSON"
+    :subtitle="trip?.title || ''"
+    :z-index="220"
+    :dirty="aiDirty"
+    :busy="aiBusy"
+    :close-on-click-modal="false"
+  >
+    <div v-if="panelOpen" class="flex h-full min-h-0 flex-col">
+      <nav
+        aria-label="行程 JSON 模式"
+        class="flex shrink-0 gap-2 border-b border-slate-200 bg-white p-3 sm:px-5"
+      >
+        <button
+          type="button"
+          class="json-button"
+          :class="{ 'json-active': tab === 'json' }"
+          :aria-pressed="tab === 'json'"
+          @click="tab = 'json'"
+        >
+          <Braces :size="15" /> JSON 編輯
+        </button>
+        <button
+          type="button"
+          class="json-button"
+          :class="{ 'json-active': tab === 'ai' }"
+          :aria-pressed="tab === 'ai'"
+          @click="openAIFill"
+        >
+          <Sparkles :size="15" /> AI 填入
+        </button>
+      </nav>
+
+      <div v-show="tab === 'json'" class="flex min-h-0 flex-1 flex-col">
+        <div class="flex min-h-0 flex-1 flex-col gap-3 p-4 sm:p-5">
+          <div class="flex flex-wrap gap-2">
             <button
               type="button"
-              class="icon-button"
-              title="關閉"
-              @click="panelOpen = false"
+              class="json-button"
+              :class="{ 'json-active': mode === 'day' }"
+              :aria-pressed="mode === 'day'"
+              @click="mode = 'day'"
             >
-              <X :size="18" />
+              單日
             </button>
-          </header>
-
-          <div class="json-controls">
-            <div class="segmented">
-              <button
-                type="button"
-                :class="{ active: mode === 'day' }"
-                @click="mode = 'day'"
-              >
-                單日
-              </button>
-              <button
-                type="button"
-                :class="{ active: mode === 'full' }"
-                @click="mode = 'full'"
-              >
-                整份
-              </button>
-            </div>
-
+            <button
+              type="button"
+              class="json-button"
+              :class="{ 'json-active': mode === 'full' }"
+              :aria-pressed="mode === 'full'"
+              @click="mode = 'full'"
+            >
+              整份
+            </button>
             <select
               v-if="mode === 'day'"
               v-model.number="day"
-              class="day-select"
+              aria-label="行程日期"
+              class="json-button min-w-0 max-w-full"
             >
               <option
                 v-for="option in dayChoices"
@@ -185,258 +226,77 @@ watch([mode, day], () => {
                 :value="option.day"
               >
                 Day {{ option.day
-                }}{{ option.title ? ` - ${option.title}` : '' }}
+                }}{{ option.title ? ' - ' + option.title : '' }}
               </option>
             </select>
           </div>
 
           <textarea
             v-model="jsonText"
-            class="json-editor"
+            aria-label="行程 JSON"
+            class="min-h-0 flex-1 resize-none rounded-xl border border-slate-200 bg-white p-3 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
             spellcheck="false"
             placeholder="[ ]"
           ></textarea>
-
-          <p v-if="parseError" class="error-text">{{ parseError }}</p>
-
-          <footer class="json-footer">
-            <button type="button" class="ghost-button" @click="seedFromSource">
-              <RefreshCw :size="15" />
-              重載
-            </button>
-            <button type="button" class="ghost-button" @click="handleFormat">
-              <Wand2 :size="15" />
-              格式化
-            </button>
-            <button type="button" class="ghost-button" @click="handleCopyJson">
-              <Clipboard :size="15" />
-              複製
-            </button>
-            <button
-              type="button"
-              class="ghost-button wide"
-              @click="handleCopyWithPrompt"
-            >
-              <ClipboardCheck :size="15" />
-              複製含 AI 指令
-            </button>
-            <button type="button" class="apply-button" @click="handleApply">
-              <Check :size="16" />
-              套用
-            </button>
-          </footer>
-        </aside>
+          <p v-if="parseError" role="alert" class="text-xs text-red-700">
+            {{ parseError }}
+          </p>
+        </div>
+        <footer
+          class="admin-drawer-footer flex shrink-0 flex-wrap gap-2 border-t border-slate-200 bg-white p-4"
+        >
+          <button type="button" class="json-button" @click="seedFromSource">
+            <RefreshCw :size="15" /> 重載
+          </button>
+          <button type="button" class="json-button" @click="handleFormat">
+            <Wand2 :size="15" /> 格式化
+          </button>
+          <button type="button" class="json-button" @click="handleCopyJson">
+            <Clipboard :size="15" /> 複製
+          </button>
+          <button
+            type="button"
+            class="json-button"
+            @click="handleCopyWithPrompt"
+          >
+            <ClipboardCheck :size="15" /> 複製含 AI 指令
+          </button>
+          <button
+            type="button"
+            class="json-button json-primary sm:ml-auto"
+            @click="handleApply"
+          >
+            <Check :size="16" /> 套用
+          </button>
+        </footer>
       </div>
-    </Teleport>
-  </div>
+
+      <AdminItineraryAIFill
+        v-if="aiVisited"
+        v-show="tab === 'ai'"
+        :trip="trip"
+        :items="items"
+        :day-options="dayOptions"
+        :disabled="aiDisabled"
+        :copy-text="copyText"
+        @update:dirty="aiDirty = $event"
+        @update:busy="aiBusy = $event"
+        @applied="emit('ai-applied', $event)"
+      />
+    </div>
+  </AdminDrawer>
 </template>
 
 <style scoped>
-.itinerary-json-shell {
-  position: relative;
-  z-index: 30;
-  width: fit-content;
+.json-button {
+  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100;
 }
 
-.json-fab {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 14px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 14px;
-  color: #e2e8f0;
-  background: linear-gradient(135deg, #111827, #020617);
-  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.24);
-  font-size: 12px;
-  font-weight: 900;
+.json-button.json-active {
+  @apply border-indigo-200 bg-indigo-50 text-indigo-700;
 }
 
-.json-portal {
-  position: fixed;
-  inset: 0;
-  z-index: 220;
-  pointer-events: none;
-}
-
-.json-panel {
-  position: fixed;
-  left: max(16px, calc((100vw - 1180px) / 2 + 16px));
-  top: 92px;
-  bottom: 24px;
-  display: flex;
-  flex-direction: column;
-  width: min(420px, calc(100vw - 32px));
-  max-height: calc(100vh - 116px);
-  overflow: hidden;
-  pointer-events: auto;
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  border-radius: 24px;
-  color: #e2e8f0;
-  background:
-    radial-gradient(
-      circle at top right,
-      rgba(79, 70, 229, 0.18),
-      transparent 28%
-    ),
-    linear-gradient(180deg, #111827 0%, #020617 100%);
-  box-shadow: 0 32px 80px rgba(2, 6, 23, 0.34);
-}
-
-.json-header,
-.json-footer {
-  flex-shrink: 0;
-  border-color: rgba(148, 163, 184, 0.14);
-  background: rgba(15, 23, 42, 0.72);
-  backdrop-filter: blur(18px);
-}
-
-.json-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 20px;
-  border-bottom-width: 1px;
-}
-
-.eyebrow {
-  margin: 0 0 4px;
-  color: #94a3b8;
-  font-size: 11px;
-  font-weight: 900;
-}
-
-.json-header h3 {
-  margin: 0;
-  color: white;
-  font-size: 18px;
-  font-weight: 900;
-}
-
-.icon-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  border-radius: 12px;
-  color: #cbd5e1;
-  background: rgba(30, 41, 59, 0.78);
-}
-
-.json-controls {
-  display: grid;
-  grid-template-columns: 150px 1fr;
-  gap: 10px;
-  padding: 14px 18px 0;
-}
-
-.segmented {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  padding: 3px;
-  border-radius: 14px;
-  background: rgba(2, 6, 23, 0.6);
-}
-
-.segmented button,
-.day-select {
-  height: 36px;
-  border: 0;
-  border-radius: 11px;
-  font-size: 12px;
-  font-weight: 900;
-  outline: none;
-}
-
-.segmented button {
-  color: #94a3b8;
-}
-
-.segmented button.active {
-  color: white;
-  background: rgba(79, 70, 229, 0.92);
-}
-
-.day-select {
-  min-width: 0;
-  padding: 0 12px;
-  color: #e2e8f0;
-  background: rgba(30, 41, 59, 0.82);
-}
-
-.json-editor {
-  flex: 1;
-  min-height: 0;
-  margin: 14px 18px;
-  padding: 16px;
-  resize: none;
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  border-radius: 18px;
-  outline: none;
-  color: #e2e8f0;
-  background: rgba(2, 6, 23, 0.76);
-  font-family:
-    'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.65;
-}
-
-.error-text {
-  margin: -6px 20px 12px;
-  color: #fca5a5;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.json-footer {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  padding: 14px;
-  border-top-width: 1px;
-}
-
-.ghost-button,
-.apply-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-width: 0;
-  height: 40px;
-  border-radius: 13px;
-  font-size: 12px;
-  font-weight: 900;
-}
-
-.ghost-button {
-  border: 1px solid rgba(148, 163, 184, 0.14);
-  color: #cbd5e1;
-  background: rgba(30, 41, 59, 0.78);
-}
-
-.ghost-button.wide,
-.apply-button {
-  grid-column: span 2;
-}
-
-.apply-button {
-  color: white;
-  background: #4f46e5;
-}
-
-@media (max-width: 767px) {
-  .json-panel {
-    left: 12px;
-    right: 12px;
-    top: 72px;
-    bottom: calc(12px + env(safe-area-inset-bottom));
-    width: auto;
-    max-height: none;
-  }
+.json-button.json-primary {
+  @apply border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-700;
 }
 </style>

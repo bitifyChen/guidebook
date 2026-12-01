@@ -362,6 +362,24 @@ const handleApplyJson = async ({ mode, day, payload }) => {
   }
 };
 
+const handleAIFillApplied = async ({ created, updated }) => {
+  jsonAssistantOpen.value = false;
+  await travelStore.init({ force: true });
+  initLocalItinerary();
+  if (travelStore.loadError) {
+    ElMessage.warning('AI 行程已套用，請重新載入以查看最新資料。');
+  } else {
+    ElMessage.success(
+      `AI 行程已套用，新增 ${created} 筆，更新 ${updated} 筆。`
+    );
+  }
+
+  await emitItinerarySyncSignal(
+    { day: travelStore.selectedDay, location: '行程' },
+    'ai-itinerary-applied'
+  ).catch((error) => console.error('Itinerary sync signal failed:', error));
+};
+
 const calculateDayRoutes = async (dayGroup) => {
   const segments = buildItineraryRouteSegments(dayGroup.items).filter(
     (segment) =>
@@ -556,7 +574,10 @@ const saveDayStart = async () => {
             :items="travelStore.itinerary"
             :day-options="jsonDayOptions"
             :selected-day="travelStore.selectedDay"
+            :trip="tripStore.currentTrip"
+            :ai-disabled="hasChanges || travelStore.isLoading"
             @apply-json="handleApplyJson"
+            @ai-applied="handleAIFillApplied"
           />
         </template>
       </AdminItineraryToolbar>
