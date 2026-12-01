@@ -12,6 +12,7 @@ import {
   where,
   orderBy,
   serverTimestamp,
+  runTransaction,
   limit,
 } from 'firebase/firestore';
 import { normalizeTripPackingList } from '@/utils/packingList';
@@ -502,10 +503,21 @@ export const completeTrip = async (tripId) => {
 };
 
 export const archiveTrip = async (tripId) => {
-  await updateDoc(doc(db, 'trips', tripId), {
-    status: 'archived',
-    archivedAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+  const tripRef = doc(db, 'trips', tripId);
+  const settingsRef = doc(db, 'settings', 'app');
+  await runTransaction(db, async (transaction) => {
+    const settings = await transaction.get(settingsRef);
+    transaction.update(tripRef, {
+      status: 'archived',
+      archivedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    if (settings.data()?.activeTripId === tripId) {
+      transaction.update(settingsRef, {
+        activeTripId: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
   });
   return { status: 200 };
 };

@@ -64,13 +64,16 @@ const emit = defineEmits([
       </div>
     </template>
     <template #dates="{ row }">
-      <span class="text-sm font-bold text-slate-500">
-        {{ row.startDate || '未設定' }} - {{ row.endDate || '未設定' }}
+      <span
+        class="inline-flex flex-wrap justify-end gap-x-1 text-sm font-bold tabular-nums text-slate-500 sm:justify-start"
+      >
+        <span class="whitespace-nowrap">{{ row.startDate || '未設定' }} –</span>
+        <span class="whitespace-nowrap">{{ row.endDate || '未設定' }}</span>
       </span>
     </template>
     <template #status="{ row }">
       <span
-        class="rounded-lg px-2 py-1 text-[10px] font-black"
+        class="inline-flex shrink-0 items-center whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-black"
         :class="{
           'bg-amber-100 text-amber-700': row.status === 'draft',
           'bg-green-100 text-green-700': (row.status || 'active') === 'active',

@@ -1,6 +1,7 @@
 <script setup>
 import { appAlert, appConfirm } from '@/services/dialog';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { ElMessage } from 'element-plus';
 import AdminItinerary from '@/components/admin/itinerary/AdminItineraryWorkspace.vue';
 import AdminConfig from '@/components/admin/config/AdminConfigWorkspace.vue';
 import AdminTripPackingDrawer from '@/components/admin/trip/AdminTripPackingDrawer.vue';
@@ -36,6 +37,7 @@ const toolDrawer = ref({
   title: '',
 });
 const isSaving = ref(false);
+const isRemoving = ref(false);
 const managerDrawer = ref({
   open: false,
   trip: null,
@@ -84,6 +86,15 @@ const columns = [
 ];
 
 const isEditing = computed(() => Boolean(editingId.value));
+const editingTrip = computed(() =>
+  tripStore.trips.find((trip) => trip.id === editingId.value)
+);
+const canRemove = computed(
+  () =>
+    userStore.isSuperAdmin &&
+    Boolean(editingTrip.value) &&
+    editingTrip.value.status !== 'archived'
+);
 const activeToolComponent = computed(() => {
   if (toolDrawer.value.type === 'itinerary') return AdminItinerary;
   if (toolDrawer.value.type === 'config') return AdminConfig;
@@ -111,8 +122,9 @@ const searchFields = computed(() => [
     name: 'status',
     label: '狀態',
     type: 'select',
-    placeholder: '全部狀態',
+    placeholder: '未封存',
     options: [
+      { label: '全部狀態', value: 'all' },
       { label: '草稿中', value: 'draft' },
       { label: '進行中', value: 'active' },
       { label: '已完成', value: 'completed' },
@@ -136,7 +148,9 @@ const filteredTrips = computed(() => {
   const keyword = filters.keyword.trim().toLowerCase();
 
   return tripStore.trips.filter((trip) => {
-    if (filters.status && (trip.status || 'active') !== filters.status)
+    const status = trip.status || 'active';
+    if (!filters.status && status === 'archived') return false;
+    if (filters.status && filters.status !== 'all' && status !== filters.status)
       return false;
     if (filters.countryCode && trip.countryCode !== filters.countryCode)
       return false;
@@ -422,6 +436,7 @@ const resetSearch = () => {
 };
 
 const saveTrip = async () => {
+  if (isSaving.value || isRemoving.value) return;
   if (!form.title.trim()) return await appAlert('請輸入旅程名稱');
   if (!form.weatherCity) return await appAlert('請選擇天氣城市');
 
@@ -466,6 +481,27 @@ const saveTrip = async () => {
     await appAlert(error.message);
   } finally {
     isSaving.value = false;
+  }
+};
+
+const removeTrip = async () => {
+  if (!canRemove.value || isSaving.value || isRemoving.value) return;
+  const { id, title } = editingTrip.value;
+  isRemoving.value = true;
+  try {
+    const confirmed = await appConfirm(
+      `移除「${title || '未命名旅程'}」後，會從預設列表隱藏，公開碼及加入碼將停止接受新進入。你可在「已封存」篩選中重新啟用這趟旅程。`,
+      { title: '移除旅程', confirmButtonText: '確認移除', danger: true }
+    );
+    if (!confirmed) return;
+    await tripStore.archive(id);
+    if (tripStore.currentTripId === id) tripStore.clearCurrentTrip();
+    closeDrawer();
+    ElMessage.success('旅程已移除，仍可從「已封存」查找。');
+  } catch (error) {
+    await appAlert(`移除旅程失敗：${error.message}`);
+  } finally {
+    isRemoving.value = false;
   }
 };
 
@@ -562,6 +598,8 @@ const getStatusLabel = (status) => {
       v-model:open="isDrawerOpen"
       :is-editing="isEditing"
       :is-saving="isSaving"
+      :can-remove="canRemove"
+      :is-removing="isRemoving"
       :form="form"
       :country-options="COUNTRY_OPTIONS"
       :weather-city-options="weatherCityOptions"
@@ -569,6 +607,7 @@ const getStatusLabel = (status) => {
       :selected-country="selectedCountry"
       @close="closeDrawer"
       @save="saveTrip"
+      @remove="removeTrip"
     />
   </main>
 </template>

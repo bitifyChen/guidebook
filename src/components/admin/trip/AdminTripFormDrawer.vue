@@ -1,12 +1,14 @@
 <script setup>
 import { ref as drawerRef } from 'vue';
-import { Loader2, Save } from 'lucide-vue-next';
+import { Archive, Loader2, Save } from 'lucide-vue-next';
 import AdminDrawer from '@/components/admin/shared/AdminDrawer.vue';
 
 defineProps({
   open: { type: Boolean, default: false },
   isEditing: { type: Boolean, default: false },
   isSaving: { type: Boolean, default: false },
+  canRemove: { type: Boolean, default: false },
+  isRemoving: { type: Boolean, default: false },
   form: { type: Object, required: true },
   countryOptions: { type: Array, default: () => [] },
   weatherCityOptions: { type: Array, default: () => [] },
@@ -14,7 +16,7 @@ defineProps({
   selectedCountry: { type: Object, required: true },
 });
 
-const emit = defineEmits(['update:open', 'close', 'save']);
+const emit = defineEmits(['update:open', 'close', 'save', 'remove']);
 const guardedDrawer = drawerRef(null);
 </script>
 
@@ -22,7 +24,7 @@ const guardedDrawer = drawerRef(null);
   <AdminDrawer
     ref="guardedDrawer"
     :draft="form"
-    :busy="isSaving"
+    :busy="isSaving || isRemoving"
     :model-value="open"
     :title="isEditing ? '編輯旅程' : '新增旅程'"
     size="md"
@@ -150,6 +152,16 @@ const guardedDrawer = drawerRef(null);
         class="admin-drawer-footer flex justify-end gap-3 border-t border-slate-200 p-5"
       >
         <button
+          v-if="canRemove"
+          type="button"
+          :disabled="isSaving || isRemoving"
+          class="col-span-2 flex h-11 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-black text-red-700 hover:bg-red-100 disabled:opacity-50 sm:mr-auto"
+          @click="emit('remove')"
+        >
+          <Archive :size="16" />
+          {{ isRemoving ? '移除中' : '移除旅程' }}
+        </button>
+        <button
           type="button"
           class="h-11 rounded-xl bg-slate-50 px-5 text-sm font-black text-slate-600"
           @click="guardedDrawer?.requestClose()"
@@ -158,7 +170,7 @@ const guardedDrawer = drawerRef(null);
         </button>
         <button
           type="button"
-          :disabled="isSaving"
+          :disabled="isSaving || isRemoving"
           class="flex h-11 items-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-black text-white hover:bg-indigo-700 disabled:opacity-50"
           @click="emit('save')"
         >
