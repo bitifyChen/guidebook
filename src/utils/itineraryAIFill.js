@@ -9,6 +9,12 @@ import { calculateDayItinerary, timeToMinutes } from './itinerarySchedule.js';
 
 export const AI_FILL_MAX_ITEMS = 200;
 
+export class ItineraryAIFillConflictError extends Error {
+  constructor() {
+    super('行程或日期已更新，請重新產生預覽後再套用。');
+  }
+}
+
 export const parseAIFillJson = (text) => {
   const source = text.trim();
   const fenced = source.match(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i);

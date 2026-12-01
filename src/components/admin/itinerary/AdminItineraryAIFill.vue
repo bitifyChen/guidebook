@@ -10,6 +10,7 @@ import { uploadImage } from '@/api/storage';
 import {
   buildAIFillPreview,
   getAIFillImageSources,
+  ItineraryAIFillConflictError,
   parseAIFillJson,
 } from '@/utils/itineraryAIFill';
 import { uploadItineraryAIFillImages } from '@/utils/itineraryAIFillImages';
@@ -178,6 +179,7 @@ const apply = async () => {
     jsonText.value = '';
     emit('applied', result);
   } catch (error) {
+    if (error instanceof ItineraryAIFillConflictError) draft.value = null;
     failedImage.value = error.imageSource || '';
     errorText.value = error.message || '套用失敗，請重試。';
   } finally {
@@ -334,8 +336,16 @@ const fileTypes = 'image/jpeg,image/png,image/webp,image/gif,image/bmp';
           </li>
         </ul>
       </div>
+    </div>
 
-      <p v-if="errorText" role="alert" class="break-words text-sm text-red-700">
+    <footer
+      class="admin-drawer-footer flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white p-4"
+    >
+      <p
+        v-if="errorText"
+        role="alert"
+        class="w-full break-words text-sm text-red-700"
+      >
         {{ errorText }}
       </p>
       <label
@@ -351,11 +361,6 @@ const fileTypes = 'image/jpeg,image/png,image/webp,image/gif,image/bmp';
           @change="chooseImages($event, failedImage)"
         />
       </label>
-    </div>
-
-    <footer
-      class="admin-drawer-footer flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white p-4"
-    >
       <p
         v-if="unavailable || progress"
         role="status"

@@ -26,6 +26,7 @@ import {
   getTripMetadataRef,
   resolveTripId,
 } from '@/api/trips';
+import { ItineraryAIFillConflictError } from '@/utils/itineraryAIFill';
 
 const db = getFirestore(app);
 
@@ -301,11 +302,41 @@ export const bulkPatchItineraryCoordinates = async (items) => {
   return { status: 200, updated: items.length };
 };
 
+// The query and transaction can read identical Firestore maps in different key orders.
+const sameFirestoreData = (left, right) => {
+  if (Object.is(left, right)) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object')
+    return false;
+
+  const prototype = Object.getPrototypeOf(left);
+  if (prototype !== Object.getPrototypeOf(right)) return false;
+  if (Array.isArray(left)) {
+    return (
+      left.length === right.length &&
+      left.every((value, index) => sameFirestoreData(value, right[index]))
+    );
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    if (typeof left.isEqual === 'function') return left.isEqual(right);
+    if (typeof left.toJSON === 'function')
+      return sameFirestoreData(left.toJSON(), right.toJSON());
+  }
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(right, key) && sameFirestoreData(left[key], right[key])
+    )
+  );
+};
+
 export const getItineraryAIFillSnapshot = async (tripId) => {
   if (!tripId || (await resolveTripId()) !== tripId) {
     throw new Error('請重新選擇要編輯的旅程。');
   }
-  const version = await getDocFromServer(getTripMetadataRef(tripId, 'travel'));
+  const metadataRef = getTripMetadataRef(tripId, 'travel');
+  const metadata = (await getDocFromServer(metadataRef)).data();
   const [entries, config] = await Promise.all([
     getDocsFromServer(getTripCollectionRef(tripId, 'itinerary')),
     getDocFromServer(getTripDayConfigRef(tripId)),
@@ -319,9 +350,14 @@ export const getItineraryAIFillSnapshot = async (tripId) => {
     }
   }
 
+  const latestMetadata = await getDocFromServer(metadataRef);
+  if (!sameFirestoreData(metadata, latestMetadata.data())) {
+    throw new ItineraryAIFillConflictError();
+  }
+
   return {
     tripId,
-    version: version.data()?.lastUpdate ?? 0,
+    metadata,
     items: entries.docs.map((entry) => ({ ...entry.data(), id: entry.id })),
     dayConfigs: config.data()?.list || [],
   };
@@ -332,7 +368,7 @@ export const applyItineraryAIFill = async ({
   changes,
   dayStarts,
 }) => {
-  const { tripId, version } = snapshot;
+  const { tripId } = snapshot;
   const tripRef = doc(db, 'trips', tripId);
   const versionRef = getTripMetadataRef(tripId, 'travel');
   const configRef = getTripDayConfigRef(tripId);
@@ -340,8 +376,6 @@ export const applyItineraryAIFill = async ({
     ...change,
     ref: getTripDocRef(tripId, 'itinerary', change.id),
   }));
-  const stale = () => new Error('行程或日期已更新，請重新產生預覽後再套用。');
-
   await runTransaction(db, async (transaction) => {
     if ((await resolveTripId()) !== tripId)
       throw new Error('旅程已切換，請重新開啟 AI 填入。');
@@ -354,23 +388,23 @@ export const applyItineraryAIFill = async ({
     if (!trip.exists() || trip.data()?.status === 'archived') {
       throw new Error('找不到可編輯的旅程。');
     }
-    const latestVersion = metadata.data()?.lastUpdate ?? 0;
     const dayConfigs = config.data()?.list || [];
+    const metadataData = metadata.data();
     if (
-      latestVersion !== version ||
-      JSON.stringify(dayConfigs) !== JSON.stringify(snapshot.dayConfigs)
-    )
-      throw stale();
+      !sameFirestoreData(metadataData, snapshot.metadata) ||
+      !sameFirestoreData(dayConfigs, snapshot.dayConfigs)
+    ) {
+      throw new ItineraryAIFillConflictError();
+    }
     entries.forEach(({ current, id }, index) => {
-      const doc = documents[index];
-      if (current) {
-        if (
-          !doc.exists() ||
-          JSON.stringify({ ...doc.data(), id }) !== JSON.stringify(current)
-        )
-          throw stale();
-      } else if (doc.exists()) {
-        throw stale();
+      const entry = documents[index];
+      if (
+        current
+          ? !entry.exists() ||
+            !sameFirestoreData({ ...entry.data(), id }, current)
+          : entry.exists()
+      ) {
+        throw new ItineraryAIFillConflictError();
       }
     });
 
@@ -394,7 +428,12 @@ export const applyItineraryAIFill = async ({
     }
     transaction.set(
       versionRef,
-      { lastUpdate: Math.max(Date.now(), Number(latestVersion) + 1 || 0) },
+      {
+        lastUpdate: Math.max(
+          Date.now(),
+          Number(metadataData?.lastUpdate) + 1 || 0
+        ),
+      },
       { merge: true }
     );
   });

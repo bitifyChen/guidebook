@@ -6,7 +6,10 @@ import {
 } from '@/api/itinerary';
 import { uploadImage } from '@/api/storage';
 import AdminItineraryAIFill from '@/components/admin/itinerary/AdminItineraryAIFill.vue';
-import { buildAIFillPreview } from '@/utils/itineraryAIFill';
+import {
+  buildAIFillPreview,
+  ItineraryAIFillConflictError,
+} from '@/utils/itineraryAIFill';
 import { uploadItineraryAIFillImages } from '@/utils/itineraryAIFillImages';
 
 vi.mock('@/api/itinerary', () => ({
@@ -136,5 +139,52 @@ describe('admin itinerary AI fill', () => {
       cover: 'https://img.test/cover.png',
       images: ['https://img.test/gallery.png'],
     });
+  });
+
+  it('preserves the draft and uploaded image while requiring a fresh preview after a conflict', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        text: async () => '---\nname: guidebook-itinerary\n---',
+      })
+    );
+    getItineraryAIFillSnapshot.mockResolvedValue({
+      tripId: 'trip',
+      items: [],
+      dayConfigs: [{ day: 1 }],
+    });
+    uploadImage.mockResolvedValue('https://img.test/uploaded.png');
+    applyItineraryAIFill
+      .mockRejectedValueOnce(new ItineraryAIFillConflictError())
+      .mockResolvedValueOnce(undefined);
+    const wrapper = mount(AdminItineraryAIFill, {
+      props: { trip: { id: 'trip' }, copyText: vi.fn() },
+    });
+    const buttons = () => wrapper.findAll('button').slice(-2);
+    const draft = JSON.stringify([
+      { day: 1, location: '青池', cover: 'https://photos.test/pond.png' },
+    ]);
+    await wrapper.get('textarea').setValue(draft);
+    await buttons()[0].trigger('click');
+    await flushPromises();
+    await buttons()[1].trigger('click');
+    await flushPromises();
+
+    expect(wrapper.get('footer [role="alert"]').text()).toContain(
+      '重新產生預覽'
+    );
+    expect(wrapper.get('textarea').element.value).toBe(draft);
+    expect(buttons()[1].element.disabled).toBe(true);
+    expect(wrapper.emitted('applied')).toBeUndefined();
+    await buttons()[0].trigger('click');
+    await flushPromises();
+    await buttons()[1].trigger('click');
+    await flushPromises();
+
+    expect(uploadImage).toHaveBeenCalledTimes(1);
+    expect(getItineraryAIFillSnapshot).toHaveBeenCalledTimes(2);
+    expect(wrapper.emitted('applied')).toEqual([[{ created: 1, updated: 0 }]]);
+    wrapper.unmount();
   });
 });
