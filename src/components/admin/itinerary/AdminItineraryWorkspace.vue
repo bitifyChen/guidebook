@@ -7,6 +7,7 @@ import { useTravelStore } from '@/store/travelStore';
 import { useTripStore } from '@/store/tripStore';
 import {
   patchItineraryItem,
+  getItinerary,
   bulkUpdateItinerary,
   bulkUpdateItineraryDay,
   bulkPatchItineraryCoordinates,
@@ -47,6 +48,11 @@ useWorkspaceGuard({
 });
 const isCheckingImages = ref(false);
 const jsonAssistantOpen = ref(false);
+const jsonAssistantMode = ref('ai');
+const openJsonAssistant = (mode) => {
+  jsonAssistantMode.value = mode;
+  jsonAssistantOpen.value = true;
+};
 const routeCalculatingDay = ref(null);
 const dragContext = ref(null);
 const geoAssistant = ref({
@@ -75,6 +81,8 @@ const jsonDayOptions = computed(() =>
   travelStore.config.map((entry) => ({
     day: Number(entry.day),
     title: entry.title || entry.date || '',
+    date: entry.date,
+    start: entry.start,
   }))
 );
 
@@ -273,7 +281,34 @@ const handleExport = () => {
   URL.revokeObjectURL(url);
 };
 
-// 匯入 JSON
+const confirmJsonSync = async (items, day, title) => {
+  const expectedTripId = tripStore.currentTripId;
+  const { data } = await getItinerary();
+  const retained = new Set(items.map(({ id }) => id).filter(Boolean));
+  const removed = data.filter(
+    (item) =>
+      (day == null || Number(item.day) === Number(day)) &&
+      !retained.has(item.id)
+  );
+  const scope = day == null ? '這趟旅程' : `Day ${day}`;
+  const removalPreview = removed.length
+    ? [
+        `將移除 ${removed.length} 筆行程`,
+        ...removed.map(
+          (item) => `D${item.day} · ${item.location || '未命名行程'}`
+        ),
+      ]
+    : ['移除 0 筆'];
+  const confirmed = await appConfirm(
+    [`${scope}將同步 ${items.length} 筆行程。`, ...removalPreview].join('\n'),
+    { title, danger: removed.length > 0, confirmButtonText: '確認覆蓋' }
+  );
+  return confirmed
+    ? { expectedTripId, expectedRemovedIds: removed.map(({ id }) => id) }
+    : null;
+};
+
+// 從備份覆蓋行程
 const handleImport = async (event) => {
   const file = event.target.files[0];
   if (!file) return;
@@ -284,14 +319,10 @@ const handleImport = async (event) => {
       const json = JSON.parse(e.target.result);
       if (!Array.isArray(json)) throw new Error('格式錯誤：必須是陣列');
 
-      if (
-        !(await appConfirm(
-          `即將同步 ${json.length} 個行程。這將會根據 ID 更新現有項目，並刪除不在列表中的項目。確定嗎？`
-        ))
-      )
-        return;
+      const confirmed = await confirmJsonSync(json, null, '從備份覆蓋');
+      if (!confirmed) return;
 
-      const res = await bulkUpdateItinerary(json);
+      const res = await bulkUpdateItinerary(json, confirmed);
       await appAlert(
         `同步成功！更新/新增了 ${res.updated} 個項目，刪除了 ${res.deleted} 個項目。`
       );
@@ -322,20 +353,17 @@ const handleApplyJson = async ({ mode, day, payload }) => {
       ElMessage.warning(warnings.join('；'));
     }
 
-    const confirmed =
-      mode === 'full'
-        ? await appConfirm(
-            `這會同步整份行程，JSON 內不存在的項目會被刪除。確定要套用 ${items.length} 筆資料嗎？`
-          )
-        : await appConfirm(
-            `這只會同步 Day ${day}，該日 JSON 內不存在的項目會被刪除。確定要套用 ${items.length} 筆資料嗎？`
-          );
+    const confirmed = await confirmJsonSync(
+      items,
+      mode === 'day' ? day : null,
+      '套用 JSON 編輯'
+    );
     if (!confirmed) return;
 
     const result =
       mode === 'full'
-        ? await bulkUpdateItinerary(items)
-        : await bulkUpdateItineraryDay(day, items);
+        ? await bulkUpdateItinerary(items, confirmed)
+        : await bulkUpdateItineraryDay(day, items, confirmed);
 
     await travelStore.init();
     initLocalItinerary();
@@ -564,23 +592,23 @@ const saveDayStart = async () => {
     <main class="space-y-6 p-3 sm:p-5">
       <AdminItineraryToolbar
         :is-checking-images="isCheckingImages"
+        @open-import="openJsonAssistant('ai')"
+        @edit-json="openJsonAssistant('json')"
         @export="handleExport"
         @import="handleImport"
         @check-images="handleCheckImages"
-      >
-        <template #json-assistant>
-          <AdminItineraryJsonAssistant
-            v-model:open="jsonAssistantOpen"
-            :items="travelStore.itinerary"
-            :day-options="jsonDayOptions"
-            :selected-day="travelStore.selectedDay"
-            :trip="tripStore.currentTrip"
-            :ai-disabled="hasChanges || travelStore.isLoading"
-            @apply-json="handleApplyJson"
-            @ai-applied="handleAIFillApplied"
-          />
-        </template>
-      </AdminItineraryToolbar>
+      />
+      <AdminItineraryJsonAssistant
+        v-model:open="jsonAssistantOpen"
+        :entry-mode="jsonAssistantMode"
+        :items="travelStore.itinerary"
+        :day-options="jsonDayOptions"
+        :selected-day="travelStore.selectedDay"
+        :trip="tripStore.currentTrip"
+        :ai-disabled="hasChanges || travelStore.isLoading"
+        @apply-json="handleApplyJson"
+        @ai-applied="handleAIFillApplied"
+      />
 
       <AdminItineraryDaySection
         v-for="dayGroup in localItinerary"

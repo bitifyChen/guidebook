@@ -1,11 +1,25 @@
 <script setup>
-import { Download, Image, Upload } from 'lucide-vue-next';
+import { ref } from 'vue';
+import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
+import { ChevronDown, Upload } from 'lucide-vue-next';
 
 defineProps({
   isCheckingImages: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['export', 'import', 'check-images']);
+const emit = defineEmits([
+  'open-import',
+  'edit-json',
+  'export',
+  'import',
+  'check-images',
+]);
+const backupFile = ref(null);
+
+const handleCommand = (command) => {
+  if (command === 'restore-backup') backupFile.value?.click();
+  else emit(command);
+};
 
 const handleImport = (event) => {
   emit('import', event);
@@ -15,33 +29,40 @@ const handleImport = (event) => {
 
 <template>
   <div class="flex flex-wrap gap-2 px-2">
-    <slot name="json-assistant" />
     <button
       type="button"
-      class="flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-100 bg-white px-4 text-xs font-bold text-slate-500 shadow-sm transition-transform active:scale-95"
-      @click="emit('export')"
+      class="inline-flex h-10 items-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white hover:bg-indigo-700"
+      @click="emit('open-import')"
     >
-      <Download :size="14" /> 匯出
+      <Upload :size="16" /> 匯入行程
     </button>
-    <label
-      class="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-100 bg-white px-4 text-xs font-bold text-slate-500 shadow-sm transition-transform active:scale-95"
-    >
-      <Upload :size="14" /> 匯入
-      <input type="file" accept=".json" class="hidden" @change="handleImport" />
-    </label>
-    <button
-      type="button"
-      :disabled="isCheckingImages"
-      class="flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-100 bg-white px-4 text-xs font-bold text-slate-500 shadow-sm transition-transform active:scale-95 disabled:opacity-50"
-      @click="emit('check-images')"
-    >
-      <Image
-        :size="14"
-        :class="
-          isCheckingImages ? 'animate-spin text-slate-400' : 'text-blue-500'
-        "
-      />
-      {{ isCheckingImages ? '檢查中...' : '圖片檢查' }}
-    </button>
+    <ElDropdown trigger="click" @command="handleCommand">
+      <button
+        type="button"
+        class="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700"
+      >
+        更多 <ChevronDown :size="15" />
+      </button>
+      <template #dropdown>
+        <ElDropdownMenu>
+          <ElDropdownItem command="edit-json">進階 JSON 編輯</ElDropdownItem>
+          <ElDropdownItem command="export">匯出行程備份</ElDropdownItem>
+          <ElDropdownItem command="check-images" :disabled="isCheckingImages">
+            {{ isCheckingImages ? '檢查中…' : '檢查全旅程圖片' }}
+          </ElDropdownItem>
+          <ElDropdownItem divided command="restore-backup"
+            >從備份覆蓋</ElDropdownItem
+          >
+        </ElDropdownMenu>
+      </template>
+    </ElDropdown>
+    <input
+      ref="backupFile"
+      type="file"
+      accept=".json"
+      aria-label="從備份覆蓋"
+      class="hidden"
+      @change="handleImport"
+    />
   </div>
 </template>

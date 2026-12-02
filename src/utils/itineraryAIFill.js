@@ -6,8 +6,13 @@ import {
 } from '../constants/itineraryOptions.js';
 import { ITINERARY_JSON_ALLOWED_FIELDS } from './itineraryJsonAssistant.js';
 import { calculateDayItinerary, timeToMinutes } from './itinerarySchedule.js';
+import {
+  buildGoogleMapsPointUrl,
+  parseGoogleMapsPin,
+} from './googleMapsRoute.js';
 
 export const AI_FILL_MAX_ITEMS = 200;
+export const AI_FILL_FORMAT_VERSION = 1;
 
 export class ItineraryAIFillConflictError extends Error {
   constructor() {
@@ -42,6 +47,11 @@ const isNewKey = (value) =>
 const isImageReference = (value) =>
   typeof value === 'string' && (isHttpsUrl(value) || isFileReference(value));
 const isMinuteCount = (value) => Number.isInteger(value) && value >= 0;
+export const hasItineraryCoordinates = (geo) =>
+  Number.isFinite(geo?.lat) &&
+  Math.abs(geo.lat) <= 90 &&
+  Number.isFinite(geo?.lng) &&
+  Math.abs(geo.lng) <= 180;
 const types = ITINERARY_TYPE_OPTIONS.map(({ value }) => value);
 const categories = ITINERARY_CATEGORY_OPTIONS.map(({ value }) => value);
 const htmlEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
@@ -114,10 +124,7 @@ const validateItem = (raw, index, current) => {
       Object.keys(raw.geo).some(
         (key) => !['lat', 'lng', 'placeId'].includes(key)
       ) ||
-      !Number.isFinite(raw.geo.lat) ||
-      Math.abs(raw.geo.lat) > 90 ||
-      !Number.isFinite(raw.geo.lng) ||
-      Math.abs(raw.geo.lng) > 180 ||
+      !hasItineraryCoordinates(raw.geo) ||
       ('placeId' in raw.geo && typeof raw.geo.placeId !== 'string'))
   )
     fail('geo', '請提供有效的 lat、lng 與選填的 placeId。');
@@ -133,8 +140,17 @@ const validateItem = (raw, index, current) => {
 
 export const buildAIFillPreview = (
   payload,
-  { items, dayConfigs, makeId = uuid }
+  { tripId, items, dayConfigs, makeId = uuid }
 ) => {
+  if (
+    payload?.formatVersion !== undefined &&
+    payload.formatVersion !== AI_FILL_FORMAT_VERSION
+  ) {
+    throw new Error('匯入格式版本不符，請依目前的行程匯入規格重新產出。');
+  }
+  if (payload?.tripId !== undefined && payload.tripId !== tripId) {
+    throw new Error('匯入資料指定了另一趟旅程，請核對旅程後重試。');
+  }
   const rows = Array.isArray(payload) ? payload : payload?.items;
   if (
     !Array.isArray(rows) ||
@@ -156,6 +172,7 @@ export const buildAIFillPreview = (
   }
   const newIds = new Map();
   const usedIds = new Set();
+  const newStops = new Set();
   const changes = rows.flatMap((raw, index) => {
     const current = currentById.get(raw?.id);
     validateItem(raw, index, current);
@@ -190,10 +207,27 @@ export const buildAIFillPreview = (
     }
     if (fields.nextDrive)
       fields.nextDrive = { ...current?.nextDrive, ...fields.nextDrive };
+    if (fields.map && !fields.geo && !hasItineraryCoordinates(current?.geo)) {
+      const pin = parseGoogleMapsPin(fields.map);
+      if (pin) fields.geo = pin;
+    }
     if (fields.geo) fields.geo = { ...current?.geo, ...fields.geo };
+    if (fields.geo && !('map' in fields) && !current?.map) {
+      const url = new URL(buildGoogleMapsPointUrl(fields.geo));
+      if (fields.geo.placeId)
+        url.searchParams.set('query_place_id', fields.geo.placeId);
+      fields.map = url.href;
+    }
 
     if (!current) {
       const type = fields.type || 'point';
+      const stopKey = JSON.stringify([day, location, raw.fixedStartTime || '']);
+      if (newStops.has(stopKey)) {
+        throw new Error(
+          `Day ${day} 的「${location}」在本批出現同名同時段的行程。`
+        );
+      }
+      newStops.add(stopKey);
       const duplicate = items.some(
         (item) =>
           Number(item.day) === day &&
@@ -279,13 +313,41 @@ export const buildAIFillPreview = (
     ...change,
     item: scheduledById.get(change.id),
   }));
-  const warnings = [...scheduledById.values()]
-    .filter((item) => item.fixedTimeLateMinutes > 0)
-    .map(
-      (item) =>
-        `Day ${item.day}「${item.location}」會比固定開始時間晚 ${item.fixedTimeLateMinutes} 分鐘。`
-    );
-  return { changes: previewRows, dayStarts, warnings };
+  const days = [...affectedDays]
+    .sort((left, right) => left - right)
+    .map((day) => {
+      const rows = previewRows.filter((change) => change.day === day);
+      const updated = rows.filter(({ current }) => Boolean(current)).length;
+      const warnings = [...scheduledById.values()]
+        .filter(
+          (item) => Number(item.day) === day && item.fixedTimeLateMinutes > 0
+        )
+        .map(
+          (item) =>
+            `Day ${day}「${item.location}」會比固定開始時間晚 ${item.fixedTimeLateMinutes} 分鐘。`
+        );
+      return {
+        day,
+        date: dayByNumber.get(day).date,
+        rows,
+        created: rows.length - updated,
+        updated,
+        kept: items.filter((item) => Number(item.day) === day).length - updated,
+        withoutCoordinates: rows.filter(
+          ({ item }) =>
+            (item.type || 'point') === 'point' &&
+            !hasItineraryCoordinates(item.geo)
+        ).length,
+        start: dayStarts.find((entry) => entry.day === day)?.start,
+        warnings,
+      };
+    });
+  return {
+    changes: previewRows,
+    dayStarts,
+    days,
+    warnings: days.flatMap(({ warnings }) => warnings),
+  };
 };
 
 export const getAIFillImageSources = (changes) => [

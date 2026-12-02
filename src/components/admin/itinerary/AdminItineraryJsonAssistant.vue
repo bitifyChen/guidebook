@@ -4,13 +4,11 @@ import { ElMessage } from 'element-plus';
 import AdminDrawer from '@/components/admin/shared/AdminDrawer.vue';
 import AdminItineraryAIFill from './AdminItineraryAIFill.vue';
 import {
-  Braces,
   Check,
   Clipboard,
   ClipboardCheck,
   RefreshCw,
   Wand2,
-  Sparkles,
 } from 'lucide-vue-next';
 import {
   buildDayItineraryJson,
@@ -20,6 +18,7 @@ import {
 
 const props = defineProps({
   open: { type: Boolean, default: false },
+  entryMode: { type: String, default: 'ai' },
   items: { type: Array, default: () => [] },
   dayOptions: { type: Array, default: () => [] },
   selectedDay: { type: Number, default: 1 },
@@ -38,15 +37,8 @@ const mode = ref('day');
 const day = ref(props.selectedDay || 1);
 const jsonText = ref('');
 const parseError = ref('');
-const tab = ref('json');
-const aiVisited = ref(false);
 const aiBusy = ref(false);
 const aiDirty = ref(false);
-
-const openAIFill = () => {
-  aiVisited.value = true;
-  tab.value = 'ai';
-};
 
 const dayChoices = computed(() =>
   props.dayOptions.length
@@ -141,8 +133,6 @@ watch(
     if (value) {
       seedFromSource();
     } else {
-      tab.value = 'json';
-      aiVisited.value = false;
       aiDirty.value = false;
       aiBusy.value = false;
     }
@@ -155,13 +145,9 @@ watch([mode, day], () => {
 </script>
 
 <template>
-  <button type="button" class="json-button shadow-sm" @click="panelOpen = true">
-    <Braces :size="16" /> JSON 模式
-  </button>
-
   <AdminDrawer
     v-model="panelOpen"
-    title="行程 JSON"
+    :title="entryMode === 'json' ? '進階 JSON 編輯' : '匯入行程'"
     :subtitle="trip?.title || ''"
     :z-index="220"
     :dirty="aiDirty"
@@ -169,31 +155,7 @@ watch([mode, day], () => {
     :close-on-click-modal="false"
   >
     <div v-if="panelOpen" class="flex h-full min-h-0 flex-col">
-      <nav
-        aria-label="行程 JSON 模式"
-        class="flex shrink-0 gap-2 border-b border-slate-200 bg-white p-3 sm:px-5"
-      >
-        <button
-          type="button"
-          class="json-button"
-          :class="{ 'json-active': tab === 'json' }"
-          :aria-pressed="tab === 'json'"
-          @click="tab = 'json'"
-        >
-          <Braces :size="15" /> JSON 編輯
-        </button>
-        <button
-          type="button"
-          class="json-button"
-          :class="{ 'json-active': tab === 'ai' }"
-          :aria-pressed="tab === 'ai'"
-          @click="openAIFill"
-        >
-          <Sparkles :size="15" /> AI 填入
-        </button>
-      </nav>
-
-      <div v-show="tab === 'json'" class="flex min-h-0 flex-1 flex-col">
+      <div v-if="entryMode === 'json'" class="flex min-h-0 flex-1 flex-col">
         <div class="flex min-h-0 flex-1 flex-col gap-3 p-4 sm:p-5">
           <div class="flex flex-wrap gap-2">
             <button
@@ -225,8 +187,14 @@ watch([mode, day], () => {
                 :key="option.day"
                 :value="option.day"
               >
-                Day {{ option.day
-                }}{{ option.title ? ' - ' + option.title : '' }}
+                Day {{ option.day }}{{ option.date ? ' · ' + option.date : ''
+                }}{{
+                  option.title &&
+                  option.title !== `Day ${option.day}` &&
+                  option.title !== option.date
+                    ? ' · ' + option.title
+                    : ''
+                }}
               </option>
             </select>
           </div>
@@ -272,8 +240,7 @@ watch([mode, day], () => {
       </div>
 
       <AdminItineraryAIFill
-        v-if="aiVisited"
-        v-show="tab === 'ai'"
+        v-else
         :trip="trip"
         :items="items"
         :day-options="dayOptions"

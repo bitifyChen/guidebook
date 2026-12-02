@@ -13,6 +13,7 @@ import {
 import app from '@/firebase/index.js';
 import {
   applyItineraryAIFill,
+  bulkUpdateItinerary,
   getItineraryAIFillSnapshot,
 } from '@/api/itinerary';
 import { buildAIFillPreview } from '@/utils/itineraryAIFill';
@@ -132,6 +133,20 @@ describe.skipIf(!port)('AI itinerary with the Firestore emulator', () => {
     );
     expect(saved.items.find(({ id }) => id === 'kept').location).toBe(
       '保留行程'
+    );
+  });
+
+  it('leaves the itinerary intact if a backup would remove unreviewed items', async () => {
+    const before = await getItineraryAIFillSnapshot(tripId);
+    await expect(
+      bulkUpdateItinerary([], {
+        expectedTripId: tripId,
+        expectedRemovedIds: [],
+      })
+    ).rejects.toThrow('將移除的行程有變動');
+    const after = await getItineraryAIFillSnapshot(tripId);
+    expect(after.items.map(({ id }) => id)).toEqual(
+      before.items.map(({ id }) => id)
     );
   });
 });

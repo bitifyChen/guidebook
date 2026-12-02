@@ -1,4 +1,7 @@
-import { parseGoogleMapsCoordinates } from './mapUrlParser';
+import {
+  parseGoogleMapsCoordinates,
+  parseGoogleMapsPlaceId,
+} from './mapUrlParser.js';
 
 const GOOGLE_MAPS_HOSTS = new Set([
   'google.com',
@@ -71,6 +74,34 @@ export const buildGoogleMapsPointUrl = ({ name = '', lat, lng } = {}) => {
   return query
     ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`
     : '';
+};
+
+export const parseGoogleMapsPin = (input) => {
+  let url;
+  try {
+    url = new URL(input);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || !GOOGLE_MAPS_HOSTS.has(url.hostname))
+    return null;
+  if (!url.pathname.startsWith('/maps') && url.hostname !== 'maps.google.com')
+    return null;
+  if (url.pathname.startsWith('/maps/dir')) return null;
+
+  let geo = parseCoordinate(
+    url.searchParams.get('query') || url.searchParams.get('q')
+  );
+  if (!geo && url.pathname.startsWith('/maps/place/')) {
+    const matches = [
+      ...url.pathname.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g),
+    ];
+    if (matches.length === 1)
+      geo = parseCoordinate(`${matches[0][1]},${matches[0][2]}`);
+  }
+  if (!geo) return null;
+  const placeId = parseGoogleMapsPlaceId(url.href);
+  return placeId ? { ...geo, placeId } : geo;
 };
 
 const buildStop = (name, geo = null) => ({

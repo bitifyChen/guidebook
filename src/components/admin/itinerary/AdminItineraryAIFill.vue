@@ -9,11 +9,17 @@ import {
 import { uploadImage } from '@/api/storage';
 import {
   buildAIFillPreview,
+  AI_FILL_FORMAT_VERSION,
   getAIFillImageSources,
   ItineraryAIFillConflictError,
   parseAIFillJson,
 } from '@/utils/itineraryAIFill';
 import { uploadItineraryAIFillImages } from '@/utils/itineraryAIFillImages';
+import {
+  MAX_JSON_BYTES,
+  readItineraryImportPackage,
+} from '@/utils/itineraryImportPackage';
+import AdminItineraryImportPreview from './AdminItineraryImportPreview.vue';
 
 const props = defineProps({
   trip: { type: Object, default: null },
@@ -27,6 +33,7 @@ const emit = defineEmits(['applied', 'update:busy', 'update:dirty']);
 const skillPath = `${import.meta.env.BASE_URL}skills/guidebook-itinerary/SKILL.md`;
 const skillUrl = new URL(skillPath, 'https://guidebook.chenchenworkshop.com')
   .href;
+const templatePath = `${import.meta.env.BASE_URL}skills/guidebook-itinerary/template.json`;
 const skillText = ref('');
 const skillError = ref('');
 const jsonText = ref('');
@@ -37,9 +44,14 @@ const busy = ref(false);
 const progress = ref('');
 const files = reactive(new Map());
 const uploaded = reactive(new Map());
+const excludedDays = ref([]);
+const includeDay = (day) => !excludedDays.value.includes(day);
 
+const selectedChanges = computed(() =>
+  (draft.value?.changes || []).filter(({ day }) => includeDay(day))
+);
 const imageSources = computed(() =>
-  getAIFillImageSources(draft.value?.changes || [])
+  getAIFillImageSources(selectedChanges.value)
 );
 const missingFiles = computed(() =>
   imageSources.value.filter(
@@ -48,10 +60,10 @@ const missingFiles = computed(() =>
   )
 );
 const createCount = computed(
-  () => draft.value?.changes.filter(({ current }) => !current).length || 0
+  () => selectedChanges.value.filter(({ current }) => !current).length
 );
 const updateCount = computed(
-  () => (draft.value?.changes.length || 0) - createCount.value
+  () => selectedChanges.value.length - createCount.value
 );
 const unavailable = computed(
   () => props.disabled || !props.trip?.id || props.trip.status === 'archived'
@@ -62,6 +74,7 @@ watch(
   jsonText,
   (value) => {
     draft.value = null;
+    excludedDays.value = [];
     errorText.value = '';
     failedImage.value = '';
     emit('update:dirty', Boolean(value.trim()));
@@ -82,22 +95,25 @@ onMounted(async () => {
 });
 
 const copyPrompt = () => {
-  const { title, startDate, endDate, timezone } = props.trip || {};
+  const { id, title, startDate, endDate, timezone } = props.trip || {};
   const existing = props.items.map(
-    ({ id, day, order, location, fixedStartTime, parentId }) => ({
+    ({ id, day, order, location, fixedStartTime, parentId, geo, map }) => ({
       id,
       day,
       order,
       location,
       fixedStartTime,
       parentId,
+      geo,
+      map,
     })
   );
   props.copyText(
     [
-      '把本對話中已確認的旅程與圖片整理成可匯入 Guidebook 的 JSON，並附上 JSON 引用的本機圖片原檔。',
+      '把本對話已確認的行程、Google 地圖座標與圖片整理成 Guidebook 匯入包。若能操作已登入的 Guidebook，請把匯入包放進這趟旅程的「匯入行程」，保留預覽供我確認。',
       `旅程：${title || '未命名'}，日期：${startDate || '未設定'} ～ ${endDate || '未設定'}，時區：${timezone || '未設定'}。`,
-      `可匯入的天數：${props.dayOptions.map(({ day }) => day).join('、') || '未設定'}。`,
+      `匯入格式：${JSON.stringify({ formatVersion: AI_FILL_FORMAT_VERSION, tripId: id, items: [] })}`,
+      `每日設定：${JSON.stringify(props.dayOptions)}`,
       '以下既有行程供比對 ID，只更新要修改的欄位。',
       JSON.stringify(existing),
       '',
@@ -107,19 +123,8 @@ const copyPrompt = () => {
   );
 };
 
-const loadJsonFile = async (event) => {
-  const file = event.target.files?.[0];
-  event.target.value = '';
-  if (!file) return;
-  try {
-    jsonText.value = (await file.text()).replace(/^\uFEFF/, '');
-  } catch {
-    errorText.value = '無法讀取 JSON 檔案，請重新選取。';
-  }
-};
-
-const chooseImages = (event, source) => {
-  for (const file of event.target.files || []) {
+const addImages = (images, source) => {
+  for (const file of images) {
     const key = source || `file:${file.name}`;
     uploaded.delete(key);
     files.set(key, file);
@@ -128,7 +133,69 @@ const chooseImages = (event, source) => {
       errorText.value = '';
     }
   }
+};
+
+const chooseReplacement = (event) => {
+  addImages(event.target.files || [], failedImage.value);
   event.target.value = '';
+};
+
+const loadImportFiles = async (selection) => {
+  if (busy.value || unavailable.value || !selection?.length) return;
+  const batch = [...selection];
+  const documents = batch.filter((file) => /\.(json|zip)$/i.test(file.name));
+  if (documents.length > 1) {
+    draft.value = null;
+    errorText.value = '一次只放入一份 JSON 或 ZIP 匯入包。';
+    return;
+  }
+  const attachments = batch.filter((file) => !documents.includes(file));
+  const [file] = documents;
+  if (!file) {
+    addImages(attachments);
+    return;
+  }
+
+  busy.value = true;
+  draft.value = null;
+  progress.value = '正在讀取匯入檔案…';
+  errorText.value = '';
+  try {
+    const isPackage = /\.zip$/i.test(file.name);
+    if (!isPackage && file.size > MAX_JSON_BYTES) {
+      throw new Error('請使用 2 MB 以下的 JSON。');
+    }
+    const bundle = isPackage
+      ? await readItineraryImportPackage(file)
+      : { json: (await file.text()).replace(/^\uFEFF/, ''), images: [] };
+    parseAIFillJson(bundle.json);
+    jsonText.value = bundle.json;
+    excludedDays.value = [];
+    if (isPackage) {
+      files.clear();
+      uploaded.clear();
+    }
+    addImages([...bundle.images, ...attachments]);
+  } catch (error) {
+    errorText.value = error.message || '無法讀取匯入檔案，請重新選取。';
+    return;
+  } finally {
+    busy.value = false;
+    progress.value = '';
+  }
+  await previewImport();
+};
+
+const chooseImportFiles = (event) => {
+  const selection = [...(event.target.files || [])];
+  event.target.value = '';
+  return loadImportFiles(selection);
+};
+
+const toggleDay = (day) => {
+  excludedDays.value = includeDay(day)
+    ? [...excludedDays.value, day]
+    : excludedDays.value.filter((value) => value !== day);
 };
 
 const previewImport = async () => {
@@ -150,13 +217,15 @@ const previewImport = async () => {
 
 const apply = async () => {
   if (
-    !draft.value?.changes.length ||
+    !selectedChanges.value.length ||
     missingFiles.value.length ||
     busy.value ||
     unavailable.value
   )
     return;
-  const { changes, snapshot, dayStarts } = draft.value;
+  const { snapshot, dayStarts } = draft.value;
+  const changes = selectedChanges.value;
+  const selectedDayStarts = dayStarts.filter(({ day }) => includeDay(day));
   const result = { created: createCount.value, updated: updateCount.value };
   busy.value = true;
   progress.value = imageSources.value.length
@@ -175,7 +244,11 @@ const apply = async () => {
       },
     });
     progress.value = '正在儲存行程…';
-    await applyItineraryAIFill({ snapshot, changes: prepared, dayStarts });
+    await applyItineraryAIFill({
+      snapshot,
+      changes: prepared,
+      dayStarts: selectedDayStarts,
+    });
     jsonText.value = '';
     emit('applied', result);
   } catch (error) {
@@ -189,152 +262,142 @@ const apply = async () => {
 };
 
 const fileTypes = 'image/jpeg,image/png,image/webp,image/gif,image/bmp';
+const importFileTypes = `.json,.zip,application/json,application/zip,${fileTypes}`;
 </script>
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <div class="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
-      <div class="space-y-2">
-        <p class="text-sm text-slate-700">
-          將指令貼到已討論好行程的 AI 對話，再把產出的 JSON 與圖片帶回這裡。
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <button
+          type="button"
+          class="ai-button"
+          :disabled="!skillText || busy"
+          @click="copyPrompt"
+        >
+          <Clipboard :size="15" /> 複製旅程指令
+        </button>
+        <details class="text-sm text-slate-600">
+          <summary class="cursor-pointer px-2 py-2.5 font-semibold">
+            格式與範例
+          </summary>
+          <div
+            class="flex flex-wrap gap-3 px-2 text-xs font-semibold text-indigo-700"
+          >
+            <a :href="templatePath" download>下載 JSON 範例</a>
+            <a
+              :href="skillPath"
+              target="_blank"
+              rel="noopener"
+              class="inline-flex items-center gap-1"
+            >
+              檢視 Skill <ExternalLink :size="13" />
+            </a>
+            <button
+              type="button"
+              @click="copyText(skillUrl, '已複製 Skill 連結')"
+            >
+              複製 Skill 連結
+            </button>
+          </div>
+        </details>
+      </div>
+      <p v-if="skillError" class="text-xs text-amber-800">{{ skillError }}</p>
+
+      <div
+        class="space-y-2 rounded-xl border border-dashed border-slate-300 bg-white px-4 py-4"
+        @dragover.prevent
+        @drop.prevent="loadImportFiles($event.dataTransfer.files)"
+      >
+        <label
+          class="ai-button cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500"
+        >
+          <Upload :size="16" /> 選擇匯入包或附件
+          <input
+            type="file"
+            :accept="importFileTypes"
+            multiple
+            class="sr-only"
+            :disabled="busy || unavailable"
+            @change="chooseImportFiles"
+          />
+        </label>
+        <p class="text-xs text-slate-600">
+          可拖入 ZIP，或同時拖入 JSON 與圖片。
         </p>
-        <div class="flex flex-wrap items-center gap-2 text-xs font-bold">
-          <button
-            type="button"
-            class="ai-button"
-            :disabled="!skillText || busy"
-            @click="copyPrompt"
-          >
-            <Clipboard :size="14" /> 複製 AI 指令
-          </button>
-          <button
-            type="button"
-            class="ai-button"
-            @click="copyText(skillUrl, '已複製 Skill 連結')"
-          >
-            複製 Skill 連結
-          </button>
-          <a :href="skillPath" target="_blank" rel="noopener" class="ai-button">
-            檢視 Skill <ExternalLink :size="14" />
-          </a>
-        </div>
-        <p v-if="skillError" class="text-xs text-amber-800">{{ skillError }}</p>
       </div>
 
       <div class="space-y-2">
         <label
           for="itinerary-ai-json"
           class="block text-sm font-bold text-slate-800"
-          >AI 產出的 JSON</label
+          >行程 JSON</label
         >
         <textarea
           id="itinerary-ai-json"
           v-model="jsonText"
           :disabled="busy"
-          rows="7"
+          :rows="draft ? 3 : 6"
           spellcheck="false"
           class="block w-full resize-y rounded-xl border border-slate-200 bg-white p-3 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
           placeholder="貼上 AI 回傳的行程 JSON"
         ></textarea>
-        <div class="flex flex-wrap gap-2 text-xs font-bold">
-          <label
-            class="ai-button cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500"
-          >
-            <Upload :size="14" /> 選擇 JSON
-            <input
-              type="file"
-              accept=".json,application/json"
-              class="sr-only"
-              :disabled="busy"
-              @change="loadJsonFile"
-            />
-          </label>
-          <label
-            class="ai-button cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500"
-          >
-            <ImagePlus :size="14" /> 選擇圖片
-            <input
-              type="file"
-              :accept="fileTypes"
-              multiple
-              class="sr-only"
-              :disabled="busy"
-              @change="chooseImages($event)"
-            />
-          </label>
-          <span v-if="files.size" class="self-center text-slate-600"
-            >已選 {{ files.size }} 張圖片</span
-          >
-        </div>
       </div>
 
       <div v-if="draft" class="space-y-3">
-        <p class="text-sm font-bold text-slate-800">
+        <p class="text-sm font-bold text-slate-800" aria-live="polite">
           預覽 · 新增 {{ createCount }} 筆 · 更新 {{ updateCount }} 筆 ·
           {{ imageSources.length }} 張圖片
         </p>
         <p v-if="!draft.changes.length" class="text-sm text-slate-600">
           行程已是最新內容。
         </p>
-        <ul
+        <AdminItineraryImportPreview
           v-else
-          class="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white"
+          :days="draft.days"
+          :excluded-days="excludedDays"
+          :disabled="busy"
+          @toggle-day="toggleDay"
+        />
+        <details
+          v-if="imageSources.length"
+          :open="Boolean(missingFiles.length)"
+          class="rounded-xl border border-slate-200 bg-white"
         >
-          <li
-            v-for="{ id, day, current, item, fields } in draft.changes"
-            :key="id"
-            class="px-3 py-2.5"
+          <summary
+            class="cursor-pointer px-3 py-2.5 text-sm font-semibold text-slate-800"
           >
-            <div class="flex flex-wrap items-baseline gap-x-2 text-sm">
-              <span class="text-xs font-bold text-indigo-700"
-                >{{ current ? '更新' : '新增' }} · D{{ day }}</span
-              >
-              <span class="font-bold text-slate-900">{{ item.location }}</span>
-              <span v-if="item.startTime" class="text-xs text-slate-600"
-                >{{ item.startTime }}–{{ item.endTime }}</span
-              >
-            </div>
-            <p
-              v-if="item.description || current"
-              class="mt-1 text-xs text-slate-600"
+            圖片 {{ imageSources.length }} 張<span
+              v-if="missingFiles.length"
+              class="text-amber-800"
             >
-              {{ item.description }}
-              <span v-if="current" class="block"
-                >更新欄位：{{ Object.keys(fields).join('、') }}</span
+              · 缺少 {{ missingFiles.length }} 張</span
+            >
+          </summary>
+          <ul class="divide-y divide-slate-100 border-t border-slate-100">
+            <li
+              v-for="source in imageSources"
+              :key="source"
+              class="flex items-start justify-between gap-3 px-3 py-2 text-xs"
+            >
+              <span class="min-w-0 break-all text-slate-700">{{
+                source.startsWith('file:') ? source.slice(5) : source
+              }}</span>
+              <span
+                v-if="missingFiles.includes(source)"
+                class="shrink-0 text-amber-800"
+                >待選取 {{ source.slice(5) }}</span
               >
-            </p>
-            <details class="mt-1 text-xs text-slate-600">
-              <summary class="cursor-pointer font-medium">查看匯入欄位</summary>
-              <pre
-                class="mt-2 whitespace-pre-wrap break-all rounded-lg bg-slate-50 p-2"
-                >{{ JSON.stringify(fields, null, 2) }}</pre
-              >
-            </details>
-          </li>
-        </ul>
-        <p
-          v-for="entry in draft.dayStarts"
-          :key="entry.day"
-          class="text-xs text-slate-700"
-        >
-          D{{ entry.day }} 起始時間會設為 {{ entry.start }}
-        </p>
-        <ul
-          v-if="draft.warnings.length"
-          class="space-y-1 rounded-xl bg-amber-50 p-3 text-xs text-amber-900"
-        >
-          <li v-for="(warning, index) in draft.warnings" :key="index">
-            {{ warning }}
-          </li>
-        </ul>
-        <ul
-          v-if="missingFiles.length"
-          class="space-y-1 rounded-xl bg-amber-50 p-3 text-xs text-amber-900"
-        >
-          <li v-for="source in missingFiles" :key="source">
-            待選取 {{ source.slice(5) }}
-          </li>
-        </ul>
+              <span v-else class="shrink-0 font-medium text-slate-600">{{
+                uploaded.has(source)
+                  ? '已上傳'
+                  : files.has(source)
+                    ? '已配對'
+                    : '套用時轉存'
+              }}</span>
+            </li>
+          </ul>
+        </details>
       </div>
     </div>
 
@@ -358,7 +421,7 @@ const fileTypes = 'image/jpeg,image/png,image/webp,image/gif,image/bmp';
           :accept="fileTypes"
           class="sr-only"
           :disabled="busy"
-          @change="chooseImages($event, failedImage)"
+          @change="chooseReplacement"
         />
       </label>
       <p
@@ -382,7 +445,7 @@ const fileTypes = 'image/jpeg,image/png,image/webp,image/gif,image/bmp';
         :disabled="
           busy ||
           unavailable ||
-          !draft?.changes.length ||
+          !selectedChanges.length ||
           Boolean(missingFiles.length)
         "
         @click="apply"

@@ -1,6 +1,6 @@
 import { getAIFillImageSources, isHttpsUrl } from './itineraryAIFill.js';
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const supportedTypes = /^image\/(jpeg|png|webp|gif|bmp)$/i;
 
 export const uploadItineraryAIFillImages = async ({

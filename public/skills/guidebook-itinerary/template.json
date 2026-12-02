@@ -1,0 +1,17 @@
+{
+  "formatVersion": 1,
+  "items": [
+    {
+      "day": 1,
+      "order": 1,
+      "type": "point",
+      "category": "集合",
+      "location": "範例集合點",
+      "fixedStartTime": "09:00",
+      "duration": 15,
+      "description": "請換成已確認的地點、時間與座標。",
+      "map": "https://www.google.com/maps/search/?api=1&query=43.0642%2C141.3469",
+      "geo": { "lat": 43.0642, "lng": 141.3469 }
+    }
+  ]
+}

@@ -174,7 +174,30 @@ export const deleteItineraryItem = (id) => {
  * 邏輯：ID 匹配則更新，JSON 消失則刪除，新 ID 則新增
  * @param {Array} newItems - 來自 JSON 的新行程陣列
  */
-export const bulkUpdateItinerary = async (newItems) => {
+const assertPreviewedRemoval = (items, expectedRemovedIds) => {
+  if (!expectedRemovedIds) return;
+  const expected = new Set(expectedRemovedIds);
+  if (
+    items.length !== expected.size ||
+    items.some(({ id }) => !expected.has(id))
+  ) {
+    throw new Error('將移除的行程有變動，請重新核對後再套用。');
+  }
+};
+
+const assertJsonSyncTrip = async (tripId, expectedTripId) => {
+  if (
+    expectedTripId &&
+    (tripId !== expectedTripId || (await resolveTripId()) !== tripId)
+  ) {
+    throw new Error('旅程已切換，請重新核對要覆蓋的資料。');
+  }
+};
+
+export const bulkUpdateItinerary = async (
+  newItems,
+  { expectedRemovedIds, expectedTripId } = {}
+) => {
   try {
     await assertCurrentTripWritable();
     const tripId = await resolveTripId();
@@ -183,11 +206,13 @@ export const bulkUpdateItinerary = async (newItems) => {
     const itineraryRef = getTripCollectionRef(tripId, 'itinerary');
     // 1. 取得目前資料庫所有項目
     const { data: currentItems } = await getItinerary();
+    await assertJsonSyncTrip(tripId, expectedTripId);
     const currentIds = currentItems.map((item) => item.id);
     const newIds = newItems.filter((item) => item.id).map((item) => item.id);
 
     // 2. 處理刪除 (存在於 current 但不存在於 new)
     const toDelete = currentItems.filter((item) => !newIds.includes(item.id));
+    assertPreviewedRemoval(toDelete, expectedRemovedIds);
     toDelete.forEach((item) => {
       const docRef = getTripDocRef(tripId, 'itinerary', item.id);
       batch.delete(docRef);
@@ -226,7 +251,11 @@ export const bulkUpdateItinerary = async (newItems) => {
   }
 };
 
-export const bulkUpdateItineraryDay = async (day, newItems) => {
+export const bulkUpdateItineraryDay = async (
+  day,
+  newItems,
+  { expectedRemovedIds, expectedTripId } = {}
+) => {
   try {
     await assertCurrentTripWritable();
     const tripId = await resolveTripId();
@@ -238,6 +267,7 @@ export const bulkUpdateItineraryDay = async (day, newItems) => {
     const batch = writeBatch(db);
     const itineraryRef = getTripCollectionRef(tripId, 'itinerary');
     const { data: currentItems } = await getItinerary();
+    await assertJsonSyncTrip(tripId, expectedTripId);
     const currentDayItems = currentItems.filter(
       (item) => Number(item.day) === targetDay
     );
@@ -247,6 +277,7 @@ export const bulkUpdateItineraryDay = async (day, newItems) => {
     const toDelete = currentDayItems.filter(
       (item) => !newIds.includes(item.id)
     );
+    assertPreviewedRemoval(toDelete, expectedRemovedIds);
     toDelete.forEach((item) => {
       batch.delete(getTripDocRef(tripId, 'itinerary', item.id));
     });

@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { strToU8, zipSync } from 'fflate';
 import {
   applyItineraryAIFill,
   getItineraryAIFillSnapshot,
@@ -113,6 +114,121 @@ describe('admin itinerary AI fill', () => {
     });
     expect(wrapper.emitted('applied')).toEqual([[{ created: 1, updated: 0 }]]);
     wrapper.unmount();
+  });
+
+  it('previews a versioned package and uploads only the images for included days', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        text: async () => '---\nname: guidebook-itinerary\n---',
+      })
+    );
+    getItineraryAIFillSnapshot.mockResolvedValue({
+      tripId: 'trip',
+      items: [],
+      dayConfigs: [
+        { day: 1, date: '2026/12/13' },
+        { day: 2, date: '2026/12/14' },
+      ],
+    });
+    uploadImage.mockResolvedValue('https://img.test/packaged.png');
+    applyItineraryAIFill.mockResolvedValue(undefined);
+
+    const archive = zipSync({
+      'itinerary.json': strToU8(
+        JSON.stringify({
+          formatVersion: 1,
+          tripId: 'trip',
+          items: [
+            {
+              day: 1,
+              location: '已核對集合點',
+              geo: { lat: 43.0642, lng: 141.3469 },
+              cover: 'file:集合點.png',
+            },
+            { day: 2, location: '待核對景點', cover: 'file:尚未附圖.png' },
+          ],
+        })
+      ),
+      'images/集合點.png': new Uint8Array([1, 2, 3]),
+    });
+    const file = new File([archive], 'guidebook-itinerary.zip');
+    const wrapper = mount(AdminItineraryAIFill, {
+      props: { trip: { id: 'trip' }, copyText: vi.fn() },
+    });
+    const input = wrapper.get('input[multiple]');
+    Object.defineProperty(input.element, 'files', {
+      configurable: true,
+      value: [file],
+    });
+    await input.trigger('change');
+    await flushPromises();
+
+    const applyButton = wrapper
+      .findAll('button')
+      .find((button) => button.text() === '確認套用');
+    expect(wrapper.text()).toContain('2026/12/13');
+    expect(wrapper.text()).toContain('已配對');
+    expect(wrapper.text()).toContain('待補座標');
+    expect(applyButton.element.disabled).toBe(true);
+    expect(uploadImage).not.toHaveBeenCalled();
+
+    await wrapper.get('[aria-label="匯入 D2"]').setValue(false);
+    expect(applyButton.element.disabled).toBe(false);
+    await applyButton.trigger('click');
+    await flushPromises();
+
+    expect(uploadImage).toHaveBeenCalledTimes(1);
+    expect(uploadImage.mock.calls[0][0]).toMatchObject({
+      name: '集合點.png',
+      type: 'image/png',
+    });
+    const { changes } = applyItineraryAIFill.mock.calls[0][0];
+    expect(changes).toHaveLength(1);
+    expect(changes[0].fields).toMatchObject({
+      day: 1,
+      geo: { lat: 43.0642, lng: 141.3469 },
+      cover: 'https://img.test/packaged.png',
+    });
+    wrapper.unmount();
+  });
+
+  it('requires a matching trip and rejects duplicates inside the same import', () => {
+    const snapshot = { tripId: 'trip', items: [], dayConfigs: [{ day: 1 }] };
+    const item = { day: 1, location: '集合點', fixedStartTime: '09:00' };
+    expect(() =>
+      buildAIFillPreview({ formatVersion: 2, items: [item] }, snapshot)
+    ).toThrow('格式版本不符');
+    expect(() =>
+      buildAIFillPreview(
+        { formatVersion: 1, tripId: 'another', items: [item] },
+        snapshot
+      )
+    ).toThrow('另一趟旅程');
+    expect(() =>
+      buildAIFillPreview([item, { ...item, order: 2 }], snapshot)
+    ).toThrow('在本批出現同名同時段');
+  });
+
+  it('uses an explicit Google pin and leaves viewport centers for review', () => {
+    const pinnedMap =
+      'https://www.google.com/maps/search/?api=1&query=43.0642%2C141.3469&query_place_id=example-id';
+    const viewOnlyMap = 'https://www.google.com/maps/@43.0642,141.3469,17z';
+    const preview = buildAIFillPreview(
+      [
+        { day: 1, location: '已核對集合點', map: pinnedMap },
+        { day: 1, location: '待核對景點', map: viewOnlyMap },
+      ],
+      { items: [], dayConfigs: [{ day: 1 }] }
+    );
+
+    expect(preview.changes[0].fields.geo).toEqual({
+      lat: 43.0642,
+      lng: 141.3469,
+      placeId: 'example-id',
+    });
+    expect(preview.changes[1].fields).not.toHaveProperty('geo');
   });
 
   it('imports public URLs and reuses successful uploads when a failed URL needs a file', async () => {
