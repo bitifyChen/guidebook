@@ -4,6 +4,8 @@ import { ElMessageBox } from 'element-plus';
 import AdminItineraryPlaceImport from '@/components/admin/itinerary/AdminItineraryPlaceImport.vue';
 import AdminItineraryRouteImport from '@/components/admin/itinerary/AdminItineraryRouteImport.vue';
 import AdminItineraryRoutePlannerDrawer from '@/components/admin/itinerary/AdminItineraryRoutePlannerDrawer.vue';
+import AdminItineraryRouteMap from '@/components/admin/itinerary/AdminItineraryRouteMap.vue';
+import AdminItineraryItemDrawer from '@/components/admin/itinerary/AdminItineraryItemDrawer.vue';
 
 vi.mock('@/api/routeDistance', () => ({
   getDrivingRoutes: vi.fn().mockResolvedValue([]),
@@ -24,6 +26,8 @@ const AdminDrawerStub = {
 };
 
 const RouteMapStub = {
+  props: ['moveItemId'],
+  emits: ['map-click'],
   template: '<div data-test="route-map"></div>',
 };
 
@@ -62,6 +66,89 @@ const createItem = () => ({
 afterEach(() => vi.restoreAllMocks());
 
 describe('Admin itinerary route planner', () => {
+  it('shows travel time and supports editing multiple stops before opening the map', async () => {
+    const first = {
+      ...createItem(),
+      location: '小樽堺町通',
+      nextDrive: { time: 14, km: '' },
+    };
+    const child = {
+      ...createItem(),
+      id: 'child',
+      location: '北一硝子三號館',
+      parentId: first.id,
+    };
+    const second = {
+      ...createItem(),
+      id: 'item-2',
+      location: '小樽運河',
+    };
+    const wrapper = mount(AdminItineraryRoutePlannerDrawer, {
+      props: { open: true, day: 2, items: [first, child, second] },
+      global: {
+        stubs: {
+          AdminDrawer: AdminDrawerStub,
+          AdminItineraryRouteMap: RouteMapStub,
+        },
+      },
+    });
+
+    expect(wrapper.findComponent(AdminItineraryRouteMap).exists()).toBe(false);
+    expect(wrapper.findAll('article')).toHaveLength(3);
+    expect(wrapper.text()).toContain('前往 小樽運河');
+    expect(wrapper.text()).toContain('14 分鐘');
+    expect(
+      wrapper.find('[aria-label="北一硝子三號館 停留分鐘"]').exists()
+    ).toBe(false);
+
+    await wrapper.get('[aria-label="小樽堺町通 停留分鐘"]').setValue(50);
+    await wrapper.get('[aria-label="小樽運河 指定抵達"]').setValue('10:30');
+    await wrapper.get('[aria-label="完整編輯 小樽運河"]').trigger('click');
+    wrapper.findComponent(AdminItineraryItemDrawer).vm.$emit('saved', {
+      item: {
+        ...second,
+        order: 3,
+        fixedStartTime: '10:30',
+        description: '更新簡介',
+      },
+    });
+    await wrapper
+      .get('[aria-label="在地圖設定 小樽運河 的位置"]')
+      .trigger('click');
+    const map = wrapper.getComponent(AdminItineraryRouteMap);
+    expect(map.props('moveItemId')).toBe(second.id);
+    map.vm.$emit('map-click', { lat: 43.197, lng: 141.002 });
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '清單')
+      .trigger('click');
+    expect(wrapper.findComponent(AdminItineraryRouteMap).exists()).toBe(false);
+    expect(
+      wrapper.get('[aria-label="小樽堺町通 停留分鐘"]').element.value
+    ).toBe('50');
+    expect(wrapper.get('[aria-label="小樽運河 指定抵達"]').element.value).toBe(
+      '10:30'
+    );
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '儲存本日行程')
+      .trigger('click');
+    const [{ items }] = wrapper.emitted('save')[0];
+    expect(items.map(({ id }) => id)).toEqual([first.id, child.id, second.id]);
+    expect(items[0]).toMatchObject({
+      duration: 50,
+      nextDrive: first.nextDrive,
+    });
+    expect(items[2]).toMatchObject({
+      fixedStartTime: '10:30',
+      description: '更新簡介',
+      geo: { lat: 43.197, lng: 141.002 },
+    });
+    wrapper.unmount();
+  });
+
   it('emits a day-scoped draft and keeps the canonical map structure', async () => {
     const wrapper = mount(AdminItineraryRoutePlannerDrawer, {
       props: {
@@ -142,6 +229,10 @@ describe('Admin itinerary route planner', () => {
       },
     });
 
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '地圖')
+      .trigger('click');
     wrapper.findComponent(RouteItemEditorStub).vm.$emit('update', {
       field: 'location',
       value: '修改後景點',

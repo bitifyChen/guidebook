@@ -477,6 +477,11 @@ const hasEndTimeChange = computed(
 const effectiveStayMinutes = computed(() =>
   calculateStayMinutes(props.item.startTime, props.item.endTime)
 );
+const isChild = computed(() =>
+  Boolean(props.item.parentId || props.item.isGroupChild)
+);
+const driveMinutes = computed(() => Number(props.item.nextDrive?.time) || 0);
+const driveDistance = computed(() => props.item.nextDrive?.km);
 const requestTimingAdjustment = (mode) => {
   setDetailVisible(false, { animate: false });
   nextTick(() => emit('adjust-timing', { item: props.item, mode }));
@@ -489,6 +494,7 @@ const galleryModules = [Zoom];
 <template>
   <div
     class="itinerary-card relative group cursor-pointer mb-2"
+    :class="{ 'ml-3': timeLine && isChild }"
     @click="openDetail"
     @keydown.enter.prevent="openDetail"
     @keydown.space.prevent="openDetail"
@@ -497,7 +503,7 @@ const galleryModules = [Zoom];
     :aria-label="`查看${item.location || '行程'}詳情`"
   >
     <div
-      v-if="timeLine"
+      v-if="timeLine && !isChild"
       class="mb-2 flex items-baseline gap-3 px-1 text-[var(--travel-ink)]"
     >
       <span class="font-mono text-[19px] font-black">{{
@@ -527,7 +533,7 @@ const galleryModules = [Zoom];
             >正在進行中</span
           >
         </div>
-        <div class="flex items-baseline gap-1">
+        <div v-if="!timeLine || !isChild" class="flex items-baseline gap-1">
           <span class="text-[10px] font-bold opacity-80">預計</span>
           <span class="text-base font-black italic font-mono">{{
             item.endTime
@@ -550,7 +556,7 @@ const galleryModules = [Zoom];
             >下一個行程</span
           >
         </div>
-        <div class="flex items-baseline gap-1">
+        <div v-if="!timeLine || !isChild" class="flex items-baseline gap-1">
           <span class="text-base font-black italic font-mono text-white">{{
             item.startTime
           }}</span>
@@ -641,52 +647,44 @@ const galleryModules = [Zoom];
   <!-- 車程區塊：只有群組最後一個項目才顯示下一個車程 -->
   <div
     v-if="
-      item.nextDrive &&
       timeLine &&
-      item?.nextDrive?.km &&
-      item?.nextDrive?.time &&
-      item.isGroupLast
+      item.isGroupLast &&
+      (driveMinutes > 0 || Number(driveDistance) > 0)
     "
     class="relative mb-7"
   >
-    <div class="hidden">
-      <div class="flex justify-center items-center h-full relative">
-        <div
-          class="absolute left-[calc(50%-1px)] top-0 bottom-0 w-[2px] bg-slate-200 z-[1]"
-        ></div>
-
-        <div
-          class="flex flex-col items-center p-2 bg-white rounded-xl z-[2] border border-slate-100 shadow-sm scale-90"
-        >
-          <span
-            class="font-black text-slate-500 leading-none text-[16px] w-[2em] text-center"
-          >
-            {{ item.nextDrive.time }}
-          </span>
-          <span class="text-[10px] font-bold text-slate-400">MIN</span>
-        </div>
-      </div>
-    </div>
-
     <div
-      class="bg-[var(--travel-mist)] rounded-2xl px-5 py-2 flex items-center relative overflow-hidden border border-[#d7e8e2]"
+      class="relative flex items-center gap-3 overflow-hidden rounded-2xl border border-[#d7e8e2] bg-[var(--travel-mist)] px-4 py-2"
     >
-      <div class="flex-1 flex items-center">
-        <div
-          class="text-[11px] font-black text-slate-400 uppercase tracking-widest pr-3 border-r border-slate-200 mr-3"
+      <div
+        class="shrink-0 border-r border-[#cbded8] pr-3 text-xs font-bold text-[#526a69]"
+      >
+        預計車程
+      </div>
+      <div class="relative z-10 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span
+          v-if="driveMinutes > 0"
+          class="whitespace-nowrap text-xs font-bold text-[#526a69]"
         >
-          預計車程
-        </div>
-        <div class="flex items-baseline gap-1">
-          <span class="text-[22px] font-black text-slate-600 font-mono italic">
-            {{ item.nextDrive.km }}
-          </span>
-          <span class="text-[11px] font-black text-slate-400">KM</span>
-        </div>
+          <strong class="font-mono text-lg font-black text-[var(--travel-ink)]">{{
+            driveMinutes
+          }}</strong>
+          分鐘
+        </span>
+        <span
+          v-if="Number(driveDistance) > 0"
+          class="whitespace-nowrap text-xs font-bold text-[#526a69]"
+        >
+          <strong class="font-mono text-base font-black">{{
+            driveDistance
+          }}</strong>
+          公里
+        </span>
       </div>
       <CarFront
         :size="48"
-        class="absolute -bottom-1 -right-1 opacity-[0.05] -rotate-12"
+        class="pointer-events-none absolute -bottom-1 -right-1 -rotate-12 opacity-[0.05]"
+        aria-hidden="true"
       />
     </div>
   </div>
@@ -876,7 +874,7 @@ const galleryModules = [Zoom];
           <div
             class="detail-info rounded-2xl bg-[var(--travel-mist)] p-4 !mt-[4px]"
           >
-            <template v-if="!item.parentId && !item.isGroupChild">
+            <template v-if="!isChild">
               <div class="mb-3 flex items-center justify-between">
                 <span class="text-[11px] font-black text-slate-400"
                   >本次時間</span

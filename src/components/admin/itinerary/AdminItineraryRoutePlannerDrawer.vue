@@ -8,6 +8,7 @@ import {
   ChevronUp,
   CircleAlert,
   Download,
+  List,
   Loader2,
   MapPinned,
   Plus,
@@ -22,7 +23,10 @@ import AdminItineraryRouteMap from './AdminItineraryRouteMap.vue';
 import AdminItineraryRouteTimeline from './AdminItineraryRouteTimeline.vue';
 import { getDrivingRoutes } from '@/api/routeDistance';
 import { calculateDayItinerary } from '@/utils/itinerarySchedule';
-import { buildItineraryRouteSegments } from '@/utils/itineraryRoute';
+import {
+  buildItineraryRouteSegments,
+  hasValidItineraryGeo as hasCoordinates,
+} from '@/utils/itineraryRoute';
 import {
   buildGoogleMapsPointUrl,
   createImportedItineraryItems,
@@ -47,6 +51,7 @@ const placeImportOpen = ref(false);
 const moveItemId = ref('');
 const routeResults = ref([]);
 const routeLoading = ref(false);
+const mapVisible = ref(false);
 const dirty = ref(false);
 useWorkspaceGuard({
   dirty: () => props.open && dirty.value,
@@ -63,50 +68,32 @@ const itemDrawer = ref({
 let routeTimer = null;
 let routeRequestSequence = 0;
 
-const hasCoordinates = (item) => {
-  if (
-    item?.geo?.lat === '' ||
-    item?.geo?.lat === null ||
-    item?.geo?.lat === undefined ||
-    item?.geo?.lng === '' ||
-    item?.geo?.lng === null ||
-    item?.geo?.lng === undefined
-  ) {
-    return false;
-  }
-  const lat = Number(item?.geo?.lat);
-  const lng = Number(item?.geo?.lng);
-  return (
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    Math.abs(lat) <= 90 &&
-    Math.abs(lng) <= 180
-  );
-};
-
 const createTemporaryId = () =>
   `route-temp-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
 
-const normalizeDraftItems = (items) =>
-  (Array.isArray(items) ? items : []).map((item, index) => ({
-    ...item,
-    id: item.id || createTemporaryId(),
-    day: Number(props.day),
-    order: index + 1,
-    map: item.map || item.geo?.mapUrl || '',
-    geo: {
-      lat: item.geo?.lat ?? null,
-      lng: item.geo?.lng ?? null,
-      ...(item.geo?.placeId ? { placeId: item.geo.placeId } : {}),
-    },
-    duration: Number(item.duration) || 0,
-    fixedStartTime: item.fixedStartTime || '',
-    nextDrive: {
-      time: Number(item.nextDrive?.time) || 0,
-      km: item.nextDrive?.km ?? '',
-    },
-    images: Array.isArray(item.images) ? [...item.images] : [],
-  }));
+const normalizeDraftItem = (item, order) => ({
+  ...item,
+  id: item.id || createTemporaryId(),
+  day: Number(props.day),
+  order,
+  map: item.map || item.geo?.mapUrl || '',
+  geo: {
+    lat: item.geo?.lat ?? null,
+    lng: item.geo?.lng ?? null,
+    ...(item.geo?.placeId ? { placeId: item.geo.placeId } : {}),
+  },
+  duration: Number(item.duration) || 0,
+  fixedStartTime: item.fixedStartTime || '',
+  nextDrive: {
+    time: Number(item.nextDrive?.time) || 0,
+    km: item.nextDrive?.km ?? '',
+  },
+  images: Array.isArray(item.images) ? [...item.images] : [],
+});
+
+const routeSegments = computed(() =>
+  buildItineraryRouteSegments(draftItems.value)
+);
 
 const scheduledItems = computed(() =>
   calculateDayItinerary(draftItems.value, props.startTime || '09:00')
@@ -131,7 +118,9 @@ const unresolvedNewItems = computed(() =>
 );
 
 const resetDraft = () => {
-  draftItems.value = normalizeDraftItems(props.items);
+  draftItems.value = props.items.map((item, index) =>
+    normalizeDraftItem(item, index + 1)
+  );
   selectedId.value = String(
     draftItems.value.some(
       (item) => String(item.id) === String(props.selectedItemId)
@@ -144,6 +133,7 @@ const resetDraft = () => {
   moveItemId.value = '';
   routeResults.value = [];
   dirty.value = false;
+  mapVisible.value = false;
   mobilePanelExpanded.value = false;
   closeCommitted.value = false;
   closePromptPending.value = false;
@@ -168,7 +158,7 @@ watch(
 
 const calculateRoutes = async () => {
   const requestSequence = ++routeRequestSequence;
-  const segments = buildItineraryRouteSegments(draftItems.value);
+  const segments = routeSegments.value;
   if (!segments.length) {
     routeResults.value = [];
     routeLoading.value = false;
@@ -265,8 +255,8 @@ const openPlaceImport = () => {
   mobilePanelExpanded.value = true;
 };
 
-const updateSelectedItem = ({ field, value }) => {
-  const item = selectedItem.value;
+const updateItem = ({ id = selectedId.value, field, value }) => {
+  const item = draftItems.value.find((entry) => String(entry.id) === id);
   if (!item) return;
   if (field === 'geo.lat' || field === 'geo.lng') {
     const key = field.endsWith('lat') ? 'lat' : 'lng';
@@ -297,6 +287,21 @@ const toggleMoveMode = () => {
     moveItemId.value === String(selectedItem.value.id)
       ? ''
       : String(selectedItem.value.id);
+  if (moveItemId.value) mobilePanelExpanded.value = false;
+};
+
+const setMapVisible = (visible) => {
+  mapVisible.value = visible;
+  moveItemId.value = '';
+  importOpen.value = false;
+  placeImportOpen.value = false;
+};
+
+const locateItem = (id) => {
+  setMapVisible(true);
+  selectedId.value = id;
+  moveItemId.value = id;
+  mobilePanelExpanded.value = false;
 };
 
 const handleMapClick = ({ lat, lng }) => {
@@ -314,7 +319,8 @@ const handleMapClick = ({ lat, lng }) => {
   }
 };
 
-const openSelectedDetails = () => {
+const openSelectedDetails = (id = selectedId.value) => {
+  selectedId.value = id;
   if (!selectedItem.value) return;
   itemDrawer.value = {
     open: true,
@@ -335,8 +341,12 @@ const handleDraftItemSaved = ({ item }) => {
   const index = draftItems.value.findIndex(
     (entry) => String(entry.id) === String(item.id)
   );
-  if (index >= 0)
-    draftItems.value.splice(index, 1, normalizeDraftItems([item])[0]);
+  if (index < 0) return;
+  draftItems.value.splice(
+    index,
+    1,
+    normalizeDraftItem(item, Number(item.order) || index + 1)
+  );
   draftItems.value.sort(
     (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)
   );
@@ -445,7 +455,7 @@ const requestClose = async () => {
   if (dirty.value && !props.saving) {
     closePromptPending.value = true;
     try {
-      await confirmAction('尚未儲存的地圖編排內容將會消失。', '離開地圖編排', {
+      await confirmAction('尚未儲存的行程編排內容將會消失。', '離開行程編排', {
         confirmButtonText: '放棄修改',
         cancelButtonText: '繼續編輯',
         type: 'warning',
@@ -473,6 +483,7 @@ const saveDraft = () => {
       `仍有 ${unresolvedNewItems.value.length} 個新景點尚未在地圖定位。`
     );
     selectedId.value = String(unresolvedNewItems.value[0].id);
+    locateItem(selectedId.value);
     return;
   }
 
@@ -503,7 +514,7 @@ const saveDraft = () => {
   <AdminDrawer
     :model-value="open"
     size="xl"
-    :title="`Day ${day} 地圖編排`"
+    :title="`Day ${day} 行程編排`"
     :subtitle="`起始時間 ${startTime}`"
     :close-on-click-modal="true"
     @update:model-value="(value) => (value ? null : requestClose())"
@@ -524,43 +535,72 @@ const saveDraft = () => {
     </template>
 
     <div class="flex h-full min-h-0 flex-col">
-      <div class="route-planner-layout min-h-0 flex-1">
+      <div
+        class="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-200 bg-white px-3 py-2 sm:px-5"
+      >
+        <div
+          class="inline-flex gap-1 rounded-xl bg-slate-100 p-1"
+          role="group"
+          aria-label="編排檢視"
+        >
+          <button
+            type="button"
+            class="route-view-button"
+            :aria-pressed="!mapVisible"
+            @click="mapVisible && setMapVisible(false)"
+          >
+            <List :size="16" /> 清單
+          </button>
+          <button
+            type="button"
+            class="route-view-button"
+            :aria-pressed="mapVisible"
+            @click="!mapVisible && setMapVisible(true)"
+          >
+            <MapPinned :size="16" /> 地圖
+          </button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button
+            type="button"
+            class="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 sm:px-3"
+            @click="openImport"
+          >
+            <Download :size="15" /> Google 路線
+          </button>
+          <button
+            type="button"
+            class="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-2.5 text-xs font-bold text-white hover:bg-indigo-700 sm:px-3"
+            @click="openPlaceImport"
+          >
+            <Plus :size="15" /> 新增景點
+          </button>
+        </div>
+      </div>
+
+      <div
+        class="flex min-h-0 flex-1"
+        :class="{ 'route-planner-layout--map': mapVisible }"
+      >
         <aside
-          class="route-planner-panel relative z-10 flex min-h-0 min-w-0 flex-col border-r border-slate-200 bg-white"
+          class="route-planner-panel relative z-10 flex min-h-0 min-w-0 flex-1 flex-col bg-white"
           :class="{
             'route-planner-panel--expanded': mobilePanelExpanded,
           }"
         >
           <button
+            v-if="mapVisible"
             type="button"
             class="route-planner-sheet-toggle"
             :aria-expanded="mobilePanelExpanded"
+            :aria-label="mobilePanelExpanded ? '收合景點清單' : '展開景點清單'"
             @click="mobilePanelExpanded = !mobilePanelExpanded"
           >
             <span />
             <ChevronDown v-if="mobilePanelExpanded" :size="15" />
             <ChevronUp v-else :size="15" />
           </button>
-          <div
-            class="grid shrink-0 grid-cols-2 gap-2 border-b border-slate-200 p-3"
-          >
-            <button
-              type="button"
-              class="flex h-10 items-center justify-center gap-2 rounded-xl bg-indigo-600 text-xs font-black text-white"
-              @click="openImport"
-            >
-              <Download :size="15" /> Google 路線
-            </button>
-            <button
-              type="button"
-              class="flex h-10 items-center justify-center gap-2 rounded-xl bg-slate-900 text-xs font-black text-white transition hover:bg-slate-800"
-              @click="openPlaceImport"
-            >
-              <Plus :size="15" /> 新增景點
-            </button>
-          </div>
-
-          <div class="min-h-[120px] flex-1 overflow-y-auto">
+          <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             <div
               v-if="!draftItems.length"
               class="flex h-full min-h-40 flex-col items-center justify-center px-6 text-center"
@@ -575,18 +615,24 @@ const saveDraft = () => {
               v-else
               :items="draftItems"
               :scheduled-items="scheduledItems"
+              :route-segments="routeSegments"
               :selected-id="selectedId"
+              :editable="!mapVisible"
               @update-items="updateItems"
+              @update-item="updateItem"
               @select="selectItem"
+              @edit="openSelectedDetails"
+              @locate="locateItem"
             />
           </div>
 
           <AdminItineraryRouteItemEditor
+            v-if="mapVisible"
             class="route-planner-editor"
             :item="selectedItem"
             :scheduled-item="scheduledById[selectedItem?.id]"
             :moving="moveItemId === String(selectedItem?.id || '')"
-            @update="updateSelectedItem"
+            @update="updateItem"
             @move="toggleMoveMode"
             @remove="removeSelectedItem"
             @details="openSelectedDetails"
@@ -607,7 +653,7 @@ const saveDraft = () => {
           />
         </aside>
 
-        <main class="route-planner-map min-h-0">
+        <div v-if="mapVisible" class="route-planner-map min-h-0">
           <AdminItineraryRouteMap
             :items="draftItems"
             :route-results="routeResults"
@@ -616,7 +662,7 @@ const saveDraft = () => {
             @select="selectItem"
             @map-click="handleMapClick"
           />
-        </main>
+        </div>
       </div>
 
       <div
@@ -663,13 +709,41 @@ const saveDraft = () => {
 </template>
 
 <style scoped>
-.route-planner-layout {
+.route-view-button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.route-view-button[aria-pressed='true'] {
+  color: #4338ca;
+  background: white;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 8%);
+}
+
+.route-planner-layout--map {
   display: grid;
-  grid-template-columns: minmax(340px, 410px) minmax(0, 1fr);
+  grid-template-columns: minmax(320px, 390px) minmax(0, 1fr);
+}
+
+.route-planner-layout--map .route-planner-panel {
+  border-right: 1px solid #e2e8f0;
+}
+
+.route-planner-editor {
+  min-height: 0;
+  max-height: 62%;
+  overflow: auto;
 }
 
 @media (max-width: 900px) {
-  .route-planner-layout {
+  .route-planner-layout--map {
     position: relative;
     display: block;
     overflow: hidden;
@@ -680,7 +754,7 @@ const saveDraft = () => {
     inset: 0;
   }
 
-  .route-planner-panel {
+  .route-planner-layout--map .route-planner-panel {
     position: absolute;
     right: 8px;
     bottom: 8px;
