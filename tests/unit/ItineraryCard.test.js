@@ -5,10 +5,36 @@ import ItineraryCard from '@/components/ItineraryCard.vue';
 const mountCard = (item, props = {}) =>
   mount(ItineraryCard, {
     props: { item, ...props },
-    global: { stubs: { ElDrawer: true, ElImage: true } },
+    global: {
+      stubs: {
+        ElDrawer: true,
+        ElImage: {
+          name: 'ElImage',
+          props: { src: String, lazy: Boolean },
+          emits: ['error'],
+          template: '<img :src="src" @error="$emit(\'error\')" />',
+        },
+      },
+    },
   });
 
 describe('traveler itinerary card', () => {
+  it('eagerly loads a priority cover and retries an ImgBB failure', async () => {
+    const cover = 'https://i.ibb.co/trip/cover.webp';
+    const item = { location: '小樽運河', cover };
+    const priority = mountCard(item, { eagerCover: true });
+    const deferred = mountCard(item);
+    const image = priority.getComponent({ name: 'ElImage' });
+
+    expect(image.props('lazy')).toBe(false);
+    expect(deferred.getComponent({ name: 'ElImage' }).props('lazy')).toBe(true);
+    await image.get('img').trigger('error');
+    const retriedImage = priority.getComponent({ name: 'ElImage' });
+    expect(retriedImage.props('src')).toContain('_gb_image=retry-');
+    priority.unmount();
+    deferred.unmount();
+  });
+
   it('keeps the time header on the main stop and shows the drive after its child', () => {
     const parent = mountCard({
       id: 'otaru',

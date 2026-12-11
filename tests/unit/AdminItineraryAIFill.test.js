@@ -132,9 +132,13 @@ describe('admin itinerary AI fill', () => {
         { day: 2, date: '2026/12/14' },
       ],
     });
-    uploadImage.mockResolvedValue('https://img.test/packaged.png');
+    uploadImage.mockResolvedValue('https://img.test/packaged.webp');
     applyItineraryAIFill.mockResolvedValue(undefined);
 
+    const webp = Uint8Array.from(
+      atob('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA'),
+      (character) => character.charCodeAt(0)
+    );
     const archive = zipSync({
       'itinerary.json': strToU8(
         JSON.stringify({
@@ -145,13 +149,13 @@ describe('admin itinerary AI fill', () => {
               day: 1,
               location: '已核對集合點',
               geo: { lat: 43.0642, lng: 141.3469 },
-              cover: 'file:集合點.png',
+              cover: 'file:集合點.webp',
             },
             { day: 2, location: '待核對景點', cover: 'file:尚未附圖.png' },
           ],
         })
       ),
-      'images/集合點.png': new Uint8Array([1, 2, 3]),
+      'images/集合點.webp': webp,
     });
     const file = new File([archive], 'guidebook-itinerary.zip');
     const wrapper = mount(AdminItineraryAIFill, {
@@ -180,16 +184,18 @@ describe('admin itinerary AI fill', () => {
     await flushPromises();
 
     expect(uploadImage).toHaveBeenCalledTimes(1);
-    expect(uploadImage.mock.calls[0][0]).toMatchObject({
-      name: '集合點.png',
-      type: 'image/png',
+    const [uploadedFile] = uploadImage.mock.calls[0];
+    expect(uploadedFile).toMatchObject({
+      name: '集合點.webp',
+      type: 'image/webp',
     });
+    expect(new Uint8Array(await uploadedFile.arrayBuffer())).toEqual(webp);
     const { changes } = applyItineraryAIFill.mock.calls[0][0];
     expect(changes).toHaveLength(1);
     expect(changes[0].fields).toMatchObject({
       day: 1,
       geo: { lat: 43.0642, lng: 141.3469 },
-      cover: 'https://img.test/packaged.png',
+      cover: 'https://img.test/packaged.webp',
     });
     wrapper.unmount();
   });

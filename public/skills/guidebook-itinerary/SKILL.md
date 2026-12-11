@@ -1,6 +1,6 @@
 ---
 name: guidebook-itinerary
-description: Prepare a confirmed trip plan for Guidebook as versioned itinerary JSON or one ZIP containing the JSON and original photos. Verify Google Maps links and destination coordinates for physical stops, and stage the package for review in an authenticated Guidebook session when available.
+description: Prepare a confirmed trip plan for Guidebook as versioned itinerary JSON or one ZIP containing the JSON and photo files, preferably optimized WebP. Verify Google Maps links and destination coordinates for physical stops, and stage the package for review in an authenticated Guidebook session when available.
 ---
 
 # Guidebook 行程匯入
@@ -9,11 +9,11 @@ description: Prepare a confirmed trip plan for Guidebook as versioned itinerary 
 
 ## 交付與上傳
 
-- 將 `itinerary.json` 放在 ZIP 根目錄，圖片原檔放在 `images/`。例如 `images/stop-d2-01.webp` 在 JSON 中用 `file:stop-d2-01.webp` 引用。檔名須與原檔完全一致，並為各圖片使用不同的檔名。
+- 將 `itinerary.json` 放在 ZIP 根目錄，要上傳的圖片檔放在 `images/`。例如 `images/stop-d2-01.webp` 在 JSON 中用 `file:stop-d2-01.webp` 引用。檔名須與 ZIP 內的檔案完全一致，並為各圖片使用不同的檔名。
 - JSON 建議使用 `{"formatVersion":1,"items":[...]}`。若「複製旅程指令」提供 `tripId`，沿用該值，網站會核對匯入目標。既有的純 JSON 陣列仍可使用。輸出 UTF-8。
 - ZIP 和解壓後可匯入檔案各限 50 MB，最多 300 個可匯入檔案。JSON 以 2 MB 為限。使用一般未加密 ZIP。沒有圖片時可直接回傳或上傳 `itinerary.json`。
 - 有已登入且具編輯權限的 Guidebook 瀏覽器時，開啟後台「旅程管理」，在指定旅程列選「行程 → 匯入行程」，用「選擇匯入包或附件」送入 ZIP。核對預覽中的旅程、日期、筆數、時間與圖檔配對，保留在預覽等使用者確認。確認套用後網站會自動上傳已配對的圖片並儲存行程。
-- 只有產出檔案的能力時，交付可下載的 ZIP 或 JSON 與圖片原檔。對話工具讀不到公開 Skill 時，使用「複製旅程指令」帶入完整內容。
+- 只有產出檔案的能力時，交付可下載的 ZIP 或 JSON 與圖片檔。對話工具讀不到公開 Skill 時，使用「複製旅程指令」帶入完整內容。
 
 若來源是 Notion「行程計畫」，用「活動」作為名稱、「第」作為天數，「時間」換算開始與停留分鐘，「類型」對應 Guidebook 的分類，「地點」與「備註」提供導航和詳情。略過標記「跳過」與尚未納入正式計畫的候選項目。全天自由行可保留為一筆自由時間，將可選地點寫在備註。
 
@@ -39,9 +39,11 @@ description: Prepare a confirmed trip plan for Guidebook as versioned itinerary 
 ## 圖片
 
 - `cover` 為單一封面，`images` 為依顯示順序排列的圖片字串陣列。優先使用使用者提供或可轉存的圖片。
+- 新增或替換照片時優先輸出 `.webp`。請實際轉檔，保留比例並校正方向。封面長邊可用 1,440 至 1,600 像素，相簿可用 1,200 至 1,440 像素，原圖較小就維持原尺寸。可從 WebP 品質 80 開始，在畫質可接受時將每張照片壓到約 150–300 KB。
 - 公開圖片使用可直接下載的 HTTPS 圖片網址。請提供指向圖片檔的網址，避免搜尋結果、分享頁、需要登入的連結或短效授權網址。Guidebook 套用時會把圖轉存至現有圖床。
-- AI 生成的圖片、對話附件或只有私人連結的圖片，應將可取得的原檔放入 ZIP 的 `images/`，並在 JSON 使用 `file:檔名.ext`。如果工具取不到原檔，省略圖片欄位，並在交付摘要列為待補。
-- 本機圖片可使用 JPG、PNG、WebP、GIF 或 BMP，每張最多 10 MB。省略 Base64、Blob URL、AI 平台暫存路徑與需要帳號授權的 URL。
+- AI 生成的圖片、對話附件或只有私人連結的圖片，取得檔案後，優先轉成 WebP 再放入 ZIP 的 `images/`。在 `cover` 或 `images` 使用 `file:檔名.webp` 引用。無法轉檔時可使用支援的原格式，取不到圖片則省略欄位並在交付摘要列為待補。
+- 本機圖片可使用 JPG、PNG、WebP、GIF 或 BMP，每張最多 10 MB。WebM 是影片格式，行程封面與相簿無法匯入。省略 Base64、Blob URL、AI 平台暫存路徑與需要帳號授權的 URL。
+- 只優化既有照片時，用原活動 `id`，只更新需要替換的 `cover` 或 `images`。`images` 會取代整個相簿，請依顯示順序一起列入要保留的舊圖。
 - 沒有可靠圖片時省略圖片欄位。需要補圖可請 AI 搜尋可轉存的資料或生成圖片，並將實際檔案和 JSON 同時交付。
 
 ```json
@@ -58,7 +60,7 @@ description: Prepare a confirmed trip plan for Guidebook as versioned itinerary 
     "map": "https://www.google.com/maps/search/?api=1&query=43.0642%2C141.3469",
     "geo": { "lat": 43.0642, "lng": 141.3469 },
     "cover": "file:sapporo-breakfast.webp",
-    "images": ["file:sapporo-breakfast-entrance.jpg"]
+    "images": ["file:sapporo-breakfast-entrance.webp"]
   },
   {
     "day": 2,

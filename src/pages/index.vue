@@ -21,6 +21,8 @@ import PackingList from '@/components/PackingList.vue';
 import WeatherCard from '@/components/WeatherCard.vue';
 import ItineraryCard from '@/components/ItineraryCard.vue';
 import dayjs from 'dayjs';
+import { useItineraryImages } from '@/composables/useItineraryImages';
+import { getItineraryOverviewHero } from '@/utils/itineraryCovers';
 import {
   getPackingProgress,
   getPackingStorageKey,
@@ -103,16 +105,13 @@ const currentSubActivity = computed(() => travelStore.currentSubActivity);
 const currentTransit = computed(() => travelStore.currentTransit);
 const nextActivity = computed(() => travelStore.nextActivity);
 const nextSubActivity = computed(() => travelStore.nextSubActivity);
+const { imageUrl, retryImage } = useItineraryImages();
 const visualItem = computed(() =>
-  currentActivity.value?.cover
-    ? currentActivity.value
-    : nextActivity.value?.cover
-      ? nextActivity.value
-      : travelStore.allItinerary?.find(
-          (item) => item.cover && item.category === '景點'
-        ) ||
-        travelStore.allItinerary?.find((item) => item.cover) ||
-        null
+  getItineraryOverviewHero(
+    travelStore.allItinerary,
+    currentActivity.value,
+    nextActivity.value
+  )
 );
 const visualLabel = computed(() =>
   currentActivity.value?.id === visualItem.value?.id
@@ -214,10 +213,11 @@ onMounted(() => {
       class="journey-hero relative overflow-hidden rounded-[26px] bg-[#dce8e5]"
     >
       <img
-        :src="visualItem.cover"
+        :src="imageUrl(visualItem.cover)"
         :alt="visualItem.location || '旅程照片'"
         class="journey-hero-image absolute inset-0 h-full w-full object-cover"
         fetchpriority="high"
+        @error="retryImage(visualItem.cover)"
       />
       <div
         class="absolute inset-0 bg-gradient-to-t from-[#102e35]/90 via-[#102e35]/15 to-transparent"

@@ -11,7 +11,10 @@ import { patchItineraryItem } from '@/api/itinerary';
 import { sendItinerarySyncSignal } from '@/api/notifications';
 import { calculateTimingAdjustment } from '@/utils/itineraryTiming';
 import { useItineraryImages } from '@/composables/useItineraryImages';
+import { getItineraryDayHero } from '@/utils/itineraryCovers';
 import { ElMessage } from 'element-plus';
+
+const EAGER_CARD_COUNT = 2;
 
 const route = useRoute();
 const travelStore = useTravelStore();
@@ -75,17 +78,12 @@ const itinerary = computed(() => {
 const itineraryById = computed(
   () => new Map(itinerary.value.map((item) => [item.id, item]))
 );
-const dayHero = computed(
-  () =>
-    itinerary.value.find((item) => item.cover && item.category === '景點') ||
-    itinerary.value.find((item) => item.cover && item.category === '美食') ||
-    itinerary.value.find((item) => item.cover) ||
-    null
-);
+const dayHero = computed(() => getItineraryDayHero(itinerary.value));
 const heroImageFailed = ref(false);
 const { imageUrl, retryImage } = useItineraryImages();
+
 watch(
-  () => dayHero.value?.cover,
+  [activeDay, () => dayHero.value?.cover],
   () => {
     heroImageFailed.value = false;
   }
@@ -301,6 +299,7 @@ const saveTimingAdjustment = async ({ actualTime, arrivalPolicy = '' }) => {
             :src="imageUrl(dayHero.cover)"
             :alt="dayHero.location || '當日旅程照片'"
             class="absolute inset-0 h-full w-full object-cover object-[center_58%]"
+            fetchpriority="high"
             @error="heroImageFailed = !retryImage(dayHero.cover)"
           />
           <div
@@ -338,6 +337,7 @@ const saveTimingAdjustment = async ({ actualTime, arrivalPolicy = '' }) => {
             :isNext="item.id === travelStore.nextActivity?.id"
             :isLast="idx === itinerary.length - 1"
             :featured="false"
+            :eager-cover="idx < EAGER_CARD_COUNT"
             :can-manage-timing="userStore.canManageCurrentTripTiming"
             @adjust-timing="openTimingAdjustment"
           />

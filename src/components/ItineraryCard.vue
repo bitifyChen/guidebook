@@ -60,6 +60,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  eagerCover: {
+    type: Boolean,
+    default: false,
+  },
 });
 
 const emit = defineEmits(['adjust-timing']);
@@ -590,7 +594,7 @@ const galleryModules = [Zoom];
           <el-image
             :src="imageUrl(item.cover)"
             fit="cover"
-            lazy
+            :lazy="!eagerCover"
             @error="retryImage(item.cover)"
             class="w-full h-full transition-transform duration-500"
             :style="{

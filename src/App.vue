@@ -3,20 +3,25 @@ import { onMounted, onUnmounted, computed, ref, watch } from 'vue';
 import { useTravelStore } from '@/store/travelStore';
 import { useExpensesStore } from '@/store/expensesStore';
 import { useParticipantsStore } from '@/store/participantsStore';
-import { useUserStore } from '@/store/userStore';
 import { useTripStore } from '@/store/tripStore';
 import IOSInstallPrompt from '@/components/IOSInstallPrompt.vue';
 import dayjs from 'dayjs';
 
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import DefaultLayout from './layouts/default.vue';
 import EmptyLayout from './layouts/empty.vue';
 import AdminLayout from './layouts/admin.vue';
 import { setupItinerarySyncSignals } from '@/utils/itinerarySyncSignal';
 import PwaUpdatePrompt from '@/components/PwaUpdatePrompt.vue';
 import { startPwaUpdateChecks } from '@/services/pwaUpdate';
+import { useTripCoverPreload } from '@/composables/useTripCoverPreload';
+import {
+  getItineraryOverviewHero,
+  getTripCoverUrls,
+} from '@/utils/itineraryCovers';
 
 const route = useRoute();
+const router = useRouter();
 
 const currentLayout = computed(() => {
   const layout = route.meta.layout || 'default'; // Default to 'default' if not specified
@@ -35,9 +40,9 @@ const currentLayout = computed(() => {
 const travelStore = useTravelStore();
 const expensesStore = useExpensesStore();
 const participantsStore = useParticipantsStore();
-const userStore = useUserStore();
 const tripStore = useTripStore();
-let hasInitializedFrontendStores = false;
+let frontendStoresReady;
+let disposed = false;
 let manifestObjectUrl = '';
 let cleanupItinerarySyncSignals = () => {};
 let cleanupPwaUpdateChecks = () => {};
@@ -45,16 +50,26 @@ let cleanupPwaUpdateChecks = () => {};
 let timer = null;
 const isAppBooting = ref(true);
 const isAdminLayout = computed(() => route.meta.layout === 'admin');
+const {
+  isWaitingForCovers,
+  remaining,
+  secondsRemaining,
+  start: preloadCovers,
+  skip: skipCoverLoading,
+  stop: stopCoverLoading,
+} = useTripCoverPreload();
 const shouldShowAppBoot = computed(
-  () => isAppBooting.value && !isAdminLayout.value
+  () => (isAppBooting.value || isWaitingForCovers.value) && !isAdminLayout.value
 );
 
 const initFrontendStores = () => {
-  if (isAdminLayout.value || hasInitializedFrontendStores) return;
-  hasInitializedFrontendStores = true;
-  travelStore.init();
-  expensesStore.init();
-  participantsStore.init();
+  if (isAdminLayout.value || !tripStore.currentTripId) return;
+  if (!frontendStoresReady) {
+    frontendStoresReady = travelStore.init();
+    expensesStore.init();
+    participantsStore.init();
+  }
+  return frontendStoresReady;
 };
 
 const updateAppIdentity = () => {
@@ -97,29 +112,66 @@ const updateAppIdentity = () => {
 };
 
 onMounted(async () => {
+  cleanupPwaUpdateChecks = startPwaUpdateChecks();
+  timer = setInterval(() => travelStore.setNow(dayjs()), 30000);
+
   try {
+    await router.isReady();
+    if (disposed) return;
     await tripStore.init();
+    if (disposed) return;
     updateAppIdentity();
-    initFrontendStores();
-    cleanupItinerarySyncSignals = await setupItinerarySyncSignals({
-      travelStore,
-      tripStore,
-    });
+    setupItinerarySyncSignals({ travelStore, tripStore })
+      .then((cleanup) => {
+        if (disposed) cleanup();
+        else cleanupItinerarySyncSignals = cleanup;
+      })
+      .catch((error) =>
+        console.warn('Unable to initialize itinerary sync', error)
+      );
+
+    const tripId = tripStore.currentTripId;
+    await initFrontendStores();
+    if (
+      disposed ||
+      isAdminLayout.value ||
+      !tripId ||
+      tripStore.currentTripId !== tripId
+    ) {
+      return;
+    }
+
+    const requestedDay = Number(route.query.day);
+    const day = travelStore.config.some(({ day }) => day === requestedDay)
+      ? requestedDay
+      : travelStore.currentDay || 1;
+    const overviewCover =
+      route.path === '/'
+        ? getItineraryOverviewHero(
+            travelStore.allItinerary,
+            travelStore.currentActivity,
+            travelStore.nextActivity
+          )?.cover
+        : null;
+    preloadCovers(
+      getTripCoverUrls(
+        travelStore.itinerary,
+        travelStore.getDayItinerary(day),
+        overviewCover
+      )
+    );
+  } catch (error) {
+    console.warn('Unable to prepare the trip', error);
   } finally {
     isAppBooting.value = false;
   }
-  cleanupPwaUpdateChecks = startPwaUpdateChecks();
-
-  // 每 30 秒更新一次全域時間
-  timer = setInterval(() => {
-    travelStore.setNow(dayjs());
-  }, 30000);
 });
 
-watch(
-  () => route.meta.layout,
-  () => initFrontendStores()
-);
+watch(isAdminLayout, (isAdmin) => {
+  if (isAdmin) stopCoverLoading();
+  else if (!isAppBooting.value) initFrontendStores();
+});
+watch(() => tripStore.currentTripId, stopCoverLoading);
 
 watch(
   () => tripStore.currentTrip?.title,
@@ -127,6 +179,7 @@ watch(
 );
 
 onUnmounted(() => {
+  disposed = true;
   clearInterval(timer);
   cleanupItinerarySyncSignals();
   cleanupPwaUpdateChecks();
@@ -135,21 +188,36 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <component :is="currentLayout">
+  <component :is="currentLayout" v-if="!shouldShowAppBoot">
     <router-view />
   </component>
   <IOSInstallPrompt v-if="!isAdminLayout" />
   <PwaUpdatePrompt />
   <Transition name="boot-fade">
-    <div
-      v-if="shouldShowAppBoot"
-      class="app-loading-screen"
-      role="status"
-      aria-label="正在載入旅程"
-    >
+    <div v-if="shouldShowAppBoot" class="app-loading-screen">
       <div class="app-loading-card">
         <div class="app-loading-spinner" aria-hidden="true"></div>
-        <div class="app-loading-text">正在準備旅程</div>
+        <div v-if="isAppBooting" class="app-loading-text" role="status">
+          正在準備旅程
+        </div>
+        <div v-else class="app-loading-text">
+          <span role="status">正在下載旅程封面</span>
+          <span class="app-loading-estimate">
+            {{
+              secondsRemaining
+                ? `預計還要 ${secondsRemaining} 秒`
+                : `還有 ${remaining} 張封面待下載`
+            }}
+          </span>
+        </div>
+        <button
+          v-if="isWaitingForCovers && !isAppBooting"
+          class="app-loading-skip"
+          type="button"
+          @click="skipCoverLoading"
+        >
+          略過載入
+        </button>
       </div>
     </div>
   </Transition>
@@ -188,6 +256,25 @@ body {
   font-weight: 700;
   letter-spacing: 0.18em;
   color: rgba(255, 255, 255, 0.84);
+}
+
+.app-loading-estimate {
+  display: block;
+  margin-top: 8px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+
+.app-loading-skip {
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
 }
 
 .app-loading-spinner {
