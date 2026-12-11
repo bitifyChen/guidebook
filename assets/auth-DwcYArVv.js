@@ -1,1 +1,0 @@
-import{dT as e,dU as a,a2 as n,a3 as c}from"./index-DH0Gf0ne.js";const i=n(c),l=new a,p=()=>new Promise(async(r,t)=>{try{const s=(await e(i,l)).user;console.log("✅ 登入成功:",s.displayName),r({status:200,user:s})}catch(o){console.error("❌ 登入失敗:",o),t(o)}});export{p as l};
