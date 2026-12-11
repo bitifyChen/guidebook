@@ -9,16 +9,10 @@ const props = defineProps({
   scheduledItems: { type: Array, default: () => [] },
   routeSegments: { type: Array, default: () => [] },
   selectedId: { type: String, default: '' },
-  editable: { type: Boolean, default: false },
+  listView: { type: Boolean, default: false },
 });
 
-const emit = defineEmits([
-  'update-items',
-  'update-item',
-  'select',
-  'edit',
-  'locate',
-]);
+const emit = defineEmits(['update-items', 'select', 'locate']);
 
 const draggableItems = computed({
   get: () => props.items,
@@ -37,9 +31,6 @@ const destinationById = computed(() =>
     ])
   )
 );
-
-const updateField = (item, field, value) =>
-  emit('update-item', { id: String(item.id), field, value });
 </script>
 
 <template>
@@ -52,13 +43,13 @@ const updateField = (item, field, value) =>
   >
     <template #item="{ element: item, index }">
       <article
-        class="flex gap-2 px-3 py-2.5 transition sm:px-4"
+        class="flex cursor-pointer gap-2 px-3 py-2.5 transition sm:px-4"
         :class="
           selectedId === String(item.id)
             ? 'bg-indigo-50'
             : 'bg-white hover:bg-slate-50'
         "
-        @click="!editable && emit('select', String(item.id))"
+        @click="emit('select', String(item.id))"
       >
         <button
           type="button"
@@ -79,10 +70,7 @@ const updateField = (item, field, value) =>
         >
           {{ index + 1 }}
         </span>
-        <div
-          class="min-w-0 flex-1"
-          :class="{ 'sm:flex sm:items-center sm:gap-4': editable }"
-        >
+        <div class="min-w-0 flex-1">
           <div
             class="min-w-0 flex-1"
             :class="{ 'border-l border-slate-200 pl-2': item.parentId }"
@@ -91,8 +79,9 @@ const updateField = (item, field, value) =>
               type="button"
               class="max-w-full truncate rounded py-1 text-left text-sm font-bold text-slate-800 hover:text-indigo-700 focus-visible:outline-indigo-500"
               :title="item.location || '未命名地點'"
-              :aria-label="`${editable ? '完整編輯' : '選擇'} ${item.location || '未命名地點'}`"
-              @click.stop="emit(editable ? 'edit' : 'select', String(item.id))"
+              :aria-label="`選擇 ${item.location || '未命名地點'}`"
+              :aria-pressed="selectedId === String(item.id)"
+              @click.stop="emit('select', String(item.id))"
             >
               {{ item.location || '未命名地點' }}
             </button>
@@ -101,12 +90,12 @@ const updateField = (item, field, value) =>
             >
               <span v-if="!item.parentId" class="font-mono">
                 {{ scheduledById[item.id]?.startTime || '--:--' }}
-                <template v-if="editable"
+                <template v-if="listView"
                   >– {{ scheduledById[item.id]?.endTime || '--:--' }}</template
                 >
               </span>
               <span
-                v-if="!editable && Number(item.duration) > 0"
+                v-if="Number(item.duration) > 0"
                 class="inline-flex items-center gap-1"
               >
                 <Clock3 :size="12" /> {{ item.duration }} 分鐘
@@ -160,57 +149,17 @@ const updateField = (item, field, value) =>
               </span>
             </p>
           </div>
-          <div
-            v-if="editable"
-            class="mt-2 flex shrink-0 flex-wrap items-end gap-2 sm:mt-0"
-          >
-            <label
-              v-if="!item.parentId"
-              class="flex flex-col gap-1 text-[11px] font-bold text-slate-600"
-            >
-              停留（分）
-              <input
-                :value="item.duration"
-                type="number"
-                min="0"
-                :aria-label="`${item.location || '未命名地點'} 停留分鐘`"
-                class="h-9 w-[4.25rem] rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs text-slate-800 sm:w-[4.75rem]"
-                @input="
-                  updateField(
-                    item,
-                    'duration',
-                    $event.target.value === ''
-                      ? ''
-                      : Math.max(0, Number($event.target.value) || 0)
-                  )
-                "
-              />
-            </label>
-            <label
-              class="flex flex-col gap-1 text-[11px] font-bold text-slate-600"
-            >
-              指定抵達
-              <input
-                :value="item.fixedStartTime"
-                type="time"
-                :aria-label="`${item.location || '未命名地點'} 指定抵達`"
-                class="h-9 w-[6.5rem] min-w-0 rounded-lg border border-slate-200 bg-white px-2 font-mono text-xs text-slate-800 sm:w-[7.25rem]"
-                @input="
-                  updateField(item, 'fixedStartTime', $event.target.value)
-                "
-              />
-            </label>
-            <button
-              type="button"
-              class="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:text-indigo-700"
-              title="在地圖設定位置"
-              :aria-label="`在地圖設定 ${item.location || '未命名地點'} 的位置`"
-              @click="emit('locate', String(item.id))"
-            >
-              <MapPin :size="15" />
-            </button>
-          </div>
         </div>
+        <button
+          v-if="listView"
+          type="button"
+          class="flex h-9 w-9 shrink-0 items-center justify-center self-center rounded-lg text-slate-500 hover:bg-white hover:text-indigo-700"
+          title="在地圖設定位置"
+          :aria-label="`在地圖設定 ${item.location || '未命名地點'} 的位置`"
+          @click.stop="emit('locate', String(item.id))"
+        >
+          <MapPin :size="15" />
+        </button>
       </article>
     </template>
   </draggable>

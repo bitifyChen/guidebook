@@ -51,6 +51,29 @@ beforeEach(() => {
 });
 
 describe('Admin itinerary item form draft mode', () => {
+  it('keeps unfinished inline edits when the calculated drive changes', async () => {
+    const item = createItem();
+    const wrapper = mount(AdminItineraryItemForm, {
+      props: { item, mode: 'edit', draft: true, inline: true },
+    });
+
+    await flushPromises();
+    await wrapper.get('input[placeholder="地點名稱"]').setValue('更新草稿景點');
+    await wrapper.setProps({
+      item: { ...item, order: 2, nextDrive: { time: 20, km: 4 } },
+    });
+    await wrapper.get('form').trigger('submit');
+
+    expect(wrapper.emitted('saved')[0][0].item).toMatchObject({
+      id: item.id,
+      location: '更新草稿景點',
+      order: 2,
+      nextDrive: { time: 20, km: 4 },
+    });
+    expect(patchItineraryItem).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('emits normalized data without writing itinerary APIs', async () => {
     const item = createItem();
     const wrapper = mount(AdminItineraryItemForm, {

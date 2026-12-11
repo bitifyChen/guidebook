@@ -36,6 +36,7 @@ const props = defineProps({
   item: { type: Object, default: null },
   mode: { type: String, default: 'create' },
   compact: { type: Boolean, default: false },
+  inline: { type: Boolean, default: false },
   draft: { type: Boolean, default: false },
   availableItems: { type: Array, default: () => [] },
   defaultDay: { type: Number, default: 1 },
@@ -46,6 +47,7 @@ const emit = defineEmits(['cancel', 'deleted', 'saved']);
 
 const travelStore = useTravelStore();
 const currentItem = ref(null);
+const formElement = ref(null);
 const isSaving = ref(false);
 const baseline = ref('');
 const dirty = computed(
@@ -60,7 +62,6 @@ const busy = computed(
     isUploadingCover.value ||
     isUploadingImages.value
 );
-defineExpose({ dirty, busy });
 const isDeleting = ref(false);
 const isUploadingCover = ref(false);
 const isUploadingImages = ref(false);
@@ -157,7 +158,9 @@ onMounted(async () => {
 
 watch(
   () => [props.item, props.mode],
-  () => resetForm(),
+  () => {
+    if (!props.inline || !dirty.value) resetForm();
+  },
   { deep: true }
 );
 
@@ -283,6 +286,16 @@ const normalizeItem = () => {
   const { id, startTime, endTime, updatedAt, ...data } = cloneItem(
     currentItem.value
   );
+  if (props.inline && props.item) {
+    const original = JSON.parse(baseline.value);
+    if (data.order === original.order) data.order = props.item.order;
+    for (const field of ['time', 'km']) {
+      if (data.nextDrive[field] === original.nextDrive[field]) {
+        data.nextDrive[field] =
+          props.item.nextDrive?.[field] ?? data.nextDrive[field];
+      }
+    }
+  }
   data.day = Number(data.day) || getDefaultDay();
   data.order = Number(data.order) || getNextOrder(data.day);
   data.delay = Number(data.delay) || 0;
@@ -331,9 +344,12 @@ const normalizeItem = () => {
 };
 
 const handleSave = async () => {
+  if (busy.value || (props.inline && !formElement.value?.reportValidity())) {
+    return false;
+  }
   if (!currentItem.value?.location?.trim()) {
     await appAlert('請填寫地點名稱');
-    return;
+    return false;
   }
 
   isSaving.value = true;
@@ -344,13 +360,14 @@ const handleSave = async () => {
       Number(data.duration || 0) !== Number(props.item?.duration || 0) ||
       Number(data.delay || 0) !== Number(props.item?.delay || 0);
     if (props.draft) {
+      baseline.value = JSON.stringify(currentItem.value);
       emit('saved', {
         item: { ...data, id: id || currentItem.value.id },
         changed: true,
         timeChanged,
         action: isEditMode.value ? 'updated' : 'created',
       });
-      return;
+      return true;
     }
     let savedId = id;
     if (isEditMode.value) {
@@ -366,12 +383,16 @@ const handleSave = async () => {
       timeChanged,
       action: isEditMode.value ? 'updated' : 'created',
     });
+    return true;
   } catch (error) {
     await appAlert(`儲存失敗：${error.message}`);
+    return false;
   } finally {
     isSaving.value = false;
   }
 };
+
+defineExpose({ dirty, busy, save: handleSave, reset: resetForm });
 
 const handleDelete = async () => {
   if (!isEditMode.value || !(await appConfirm('確定要刪除此景點嗎？'))) return;
@@ -406,6 +427,7 @@ const handleDelete = async () => {
 <template>
   <form
     v-if="currentItem"
+    ref="formElement"
     class="admin-itinerary-form flex h-full min-h-0 flex-col bg-slate-50"
     @submit.prevent="handleSave"
   >
@@ -420,7 +442,10 @@ const handleDelete = async () => {
           {{ currentItem.location || '景點項目' }}
         </h3>
       </div>
-      <div class="hidden shrink-0 items-center gap-2 pr-14 sm:flex">
+      <div
+        class="hidden shrink-0 items-center gap-2 sm:flex"
+        :class="{ 'pr-14': !inline }"
+      >
         <button
           type="button"
           class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-bold text-slate-500 hover:bg-slate-50"
@@ -430,10 +455,10 @@ const handleDelete = async () => {
         </button>
         <button
           type="submit"
-          :disabled="isSaving"
+          :disabled="busy || (inline && !dirty)"
           class="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-black text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
         >
-          {{ isSaving ? '儲存中' : '儲存' }}
+          {{ isSaving ? '儲存中' : inline ? '套用到草稿' : '儲存' }}
         </button>
       </div>
     </div>
@@ -807,10 +832,10 @@ const handleDelete = async () => {
       </button>
       <button
         type="submit"
-        :disabled="isSaving"
+        :disabled="busy || (inline && !dirty)"
         class="h-11 rounded-xl bg-indigo-600 text-sm font-black text-white disabled:opacity-60"
       >
-        {{ isSaving ? '儲存中' : '儲存' }}
+        {{ isSaving ? '儲存中' : inline ? '套用到草稿' : '儲存' }}
       </button>
     </footer>
   </form>

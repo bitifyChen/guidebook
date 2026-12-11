@@ -10,6 +10,7 @@ import { useUserStore } from '@/store/userStore';
 import { patchItineraryItem } from '@/api/itinerary';
 import { sendItinerarySyncSignal } from '@/api/notifications';
 import { calculateTimingAdjustment } from '@/utils/itineraryTiming';
+import { useItineraryImages } from '@/composables/useItineraryImages';
 import { ElMessage } from 'element-plus';
 
 const route = useRoute();
@@ -82,6 +83,7 @@ const dayHero = computed(
     null
 );
 const heroImageFailed = ref(false);
+const { imageUrl, retryImage } = useItineraryImages();
 watch(
   () => dayHero.value?.cover,
   () => {
@@ -296,10 +298,10 @@ const saveTimingAdjustment = async ({ actualTime, arrivalPolicy = '' }) => {
           </h1>
           <img
             v-if="dayHero && !heroImageFailed"
-            :src="dayHero.cover"
+            :src="imageUrl(dayHero.cover)"
             :alt="dayHero.location || '當日旅程照片'"
             class="absolute inset-0 h-full w-full object-cover object-[center_58%]"
-            @error="heroImageFailed = true"
+            @error="heroImageFailed = !retryImage(dayHero.cover)"
           />
           <div
             class="absolute inset-0 bg-gradient-to-b from-[#102e35]/35 via-transparent to-[#102e35]/85"

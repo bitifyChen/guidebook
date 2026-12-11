@@ -21,6 +21,7 @@ import 'swiper/css';
 import 'swiper/css/pagination';
 import 'swiper/css/zoom';
 import { calculateStayMinutes } from '@/utils/itineraryTiming';
+import { useItineraryImages } from '@/composables/useItineraryImages';
 
 const props = defineProps({
   item: {
@@ -62,6 +63,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['adjust-timing']);
+const { imageUrl, retryImage } = useItineraryImages();
 
 const drawerVisible = ref(false);
 const cardCover = ref(null);
@@ -586,9 +588,10 @@ const galleryModules = [Zoom];
           "
         >
           <el-image
-            :src="item.cover"
+            :src="imageUrl(item.cover)"
             fit="cover"
             lazy
+            @error="retryImage(item.cover)"
             class="w-full h-full transition-transform duration-500"
             :style="{
               viewTransitionName:
@@ -740,8 +743,9 @@ const galleryModules = [Zoom];
       >
         <el-image
           ref="detailCover"
-          :src="item.cover"
+          :src="imageUrl(item.cover)"
           fit="cover"
+          @error="retryImage(item.cover)"
           class="w-full h-full"
           :style="{
             viewTransitionName:
@@ -1028,7 +1032,13 @@ const galleryModules = [Zoom];
                   :aria-label="`瀏覽第 ${idx + 1} 張照片，共 ${item.images.length} 張`"
                   @click.stop="openGallery(idx, $event)"
                 >
-                  <el-image :src="img" fit="cover" lazy class="h-full w-full">
+                  <el-image
+                    :src="imageUrl(img)"
+                    fit="cover"
+                    lazy
+                    class="h-full w-full"
+                    @error="retryImage(img)"
+                  >
                     <template #error>
                       <div
                         class="flex h-full w-full items-center justify-center text-slate-400"
@@ -1146,8 +1156,9 @@ const galleryModules = [Zoom];
           <swiper-slide v-for="(img, idx) in item.images" :key="idx">
             <div class="swiper-zoom-container">
               <img
-                :src="img"
+                :src="imageUrl(img)"
                 :alt="`${item.location || '景點'}照片 ${idx + 1}`"
+                @error="retryImage(img)"
               />
             </div>
           </swiper-slide>

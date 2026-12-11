@@ -1,0 +1,52 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useItineraryImages } from '@/composables/useItineraryImages';
+import {
+  clearItineraryImageCache,
+  EXTERNAL_IMAGE_CACHE,
+  getItineraryImageUrl,
+  IMAGE_REFRESH_KEY,
+  IMGBB_IMAGE_CACHE,
+} from '@/utils/itineraryImageCache';
+
+const image = 'https://i.ibb.co/sample/spot.jpg';
+
+afterEach(() => {
+  sessionStorage.removeItem(IMAGE_REFRESH_KEY);
+  vi.restoreAllMocks();
+});
+
+describe('itinerary image refresh', () => {
+  it('loads a fresh ImgBB URL on error and retries that URL just once', () => {
+    const { imageUrl, retryImage } = useItineraryImages();
+    expect(imageUrl(image)).toBe(image);
+    expect(retryImage(image)).toBe(true);
+    const retried = imageUrl(image);
+    expect(new URL(retried).searchParams.get('_gb_image')).toMatch(/^retry-/);
+    expect(retryImage(image)).toBe(false);
+    expect(imageUrl(image)).toBe(retried);
+  });
+
+  it('clears only image caches and uses fresh URLs after reload', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1234);
+    const cacheStorage = { delete: vi.fn().mockResolvedValue(true) };
+    await clearItineraryImageCache(cacheStorage, sessionStorage);
+    expect(cacheStorage.delete.mock.calls).toEqual([
+      [IMGBB_IMAGE_CACHE],
+      [EXTERNAL_IMAGE_CACHE],
+    ]);
+    const { imageUrl } = useItineraryImages();
+    expect(imageUrl(image)).toBe(`${image}?_gb_image=1234`);
+    const storageUrl =
+      'https://firebasestorage.googleapis.com/v0/b/example/o/test.jpg?alt=media&token=fake';
+    expect(imageUrl(storageUrl)).toBe(`${storageUrl}&_gb_image=1234`);
+  });
+
+  it('preserves signed URLs and images outside the managed origins', () => {
+    const signed =
+      'https://firebasestorage.googleapis.com/photo.jpg?X-Goog-Signature=example';
+    expect(getItineraryImageUrl(signed, '1234')).toBe(signed);
+    expect(getItineraryImageUrl('https://example.org/photo.jpg', '1234')).toBe(
+      'https://example.org/photo.jpg'
+    );
+  });
+});

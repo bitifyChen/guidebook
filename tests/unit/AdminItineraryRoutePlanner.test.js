@@ -5,7 +5,18 @@ import AdminItineraryPlaceImport from '@/components/admin/itinerary/AdminItinera
 import AdminItineraryRouteImport from '@/components/admin/itinerary/AdminItineraryRouteImport.vue';
 import AdminItineraryRoutePlannerDrawer from '@/components/admin/itinerary/AdminItineraryRoutePlannerDrawer.vue';
 import AdminItineraryRouteMap from '@/components/admin/itinerary/AdminItineraryRouteMap.vue';
-import AdminItineraryItemDrawer from '@/components/admin/itinerary/AdminItineraryItemDrawer.vue';
+
+vi.mock('@/api/itinerary', () => ({
+  deleteItineraryItem: vi.fn(),
+  patchItineraryItem: vi.fn(),
+  postItineraryItem: vi.fn(),
+}));
+
+vi.mock('@/api/storage', () => ({ uploadImage: vi.fn() }));
+
+vi.mock('@/store/travelStore', () => ({
+  useTravelStore: () => ({ config: [{ day: 2 }], itinerary: [] }),
+}));
 
 vi.mock('@/api/routeDistance', () => ({
   getDrivingRoutes: vi.fn().mockResolvedValue([]),
@@ -97,24 +108,24 @@ describe('Admin itinerary route planner', () => {
     expect(wrapper.findAll('article')).toHaveLength(3);
     expect(wrapper.text()).toContain('前往 小樽運河');
     expect(wrapper.text()).toContain('14 分鐘');
-    expect(
-      wrapper.find('[aria-label="北一硝子三號館 停留分鐘"]').exists()
-    ).toBe(false);
-
-    await wrapper.get('[aria-label="小樽堺町通 停留分鐘"]').setValue(50);
-    await wrapper.get('[aria-label="小樽運河 指定抵達"]').setValue('10:30');
-    await wrapper.get('[aria-label="完整編輯 小樽運河"]').trigger('click');
-    wrapper.findComponent(AdminItineraryItemDrawer).vm.$emit('saved', {
-      item: {
-        ...second,
-        order: 3,
-        fixedStartTime: '10:30',
-        description: '更新簡介',
-      },
-    });
+    await flushPromises();
+    const detail = () => wrapper.get('[aria-label="景點編輯"]');
+    expect(detail().get('h3').text()).toBe('小樽堺町通');
+    const duration = () =>
+      detail()
+        .findAll('label')
+        .find((label) => label.text().includes('停留分鐘'))
+        .get('input');
+    await duration().setValue(50);
+    await wrapper.get('[aria-label="選擇 小樽運河"]').trigger('click');
+    await flushPromises();
+    expect(detail().get('h3').text()).toBe('小樽運河');
+    await detail().get('input[type="time"]').setValue('10:30');
+    await detail().get('textarea[placeholder="短描述"]').setValue('更新簡介');
     await wrapper
       .get('[aria-label="在地圖設定 小樽運河 的位置"]')
       .trigger('click');
+    await flushPromises();
     const map = wrapper.getComponent(AdminItineraryRouteMap);
     expect(map.props('moveItemId')).toBe(second.id);
     map.vm.$emit('map-click', { lat: 43.197, lng: 141.002 });
@@ -124,21 +135,21 @@ describe('Admin itinerary route planner', () => {
       .find((button) => button.text() === '清單')
       .trigger('click');
     expect(wrapper.findComponent(AdminItineraryRouteMap).exists()).toBe(false);
-    expect(
-      wrapper.get('[aria-label="小樽堺町通 停留分鐘"]').element.value
-    ).toBe('50');
-    expect(wrapper.get('[aria-label="小樽運河 指定抵達"]').element.value).toBe(
-      '10:30'
-    );
+    expect(detail().get('input[type="time"]').element.value).toBe('10:30');
+    await wrapper.get('[aria-label="選擇 小樽堺町通"]').trigger('click');
+    await flushPromises();
+    expect(duration().element.value).toBe('50');
+    await duration().setValue(55);
 
     await wrapper
       .findAll('button')
       .find((button) => button.text() === '儲存本日行程')
       .trigger('click');
+    await flushPromises();
     const [{ items }] = wrapper.emitted('save')[0];
     expect(items.map(({ id }) => id)).toEqual([first.id, child.id, second.id]);
     expect(items[0]).toMatchObject({
-      duration: 50,
+      duration: 55,
       nextDrive: first.nextDrive,
     });
     expect(items[2]).toMatchObject({

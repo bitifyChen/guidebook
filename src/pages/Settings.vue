@@ -25,6 +25,7 @@ import {
 import { loginWithGoogle } from '@/api/auth';
 import { uploadImage } from '@/api/storage';
 import { lockScroll, unlockScroll } from '@/utils/scrollLock';
+import { clearItineraryImageCache } from '@/utils/itineraryImageCache';
 import app from '@/firebase/index.js';
 import { getAuth } from 'firebase/auth';
 import PackingList from '@/components/PackingList.vue';
@@ -42,6 +43,7 @@ import {
   X,
   Upload,
   RefreshCw,
+  ImageOff,
   Download,
   Luggage,
   Bell,
@@ -66,6 +68,7 @@ const expensesStore = useExpensesStore();
 const inviteCode = ref('');
 const isClaiming = ref(false);
 const isRefreshing = ref(false);
+const isClearingImageCache = ref(false);
 const isCheckingVersion = ref(false);
 const versionCheckMessage = ref('');
 const activeSettingsPanel = ref('');
@@ -524,8 +527,25 @@ watch(
 );
 
 const handleReload = () => {
+  if (isClearingImageCache.value) return;
   isRefreshing.value = true;
   reloadApp();
+};
+
+const handleClearImageCache = async () => {
+  if (isClearingImageCache.value || isRefreshing.value) return;
+  if (!navigator.onLine) {
+    await appAlert('請連上網路後再清除圖片快取，以便重新下載照片。');
+    return;
+  }
+  isClearingImageCache.value = true;
+  try {
+    await clearItineraryImageCache();
+    reloadApp();
+  } catch {
+    isClearingImageCache.value = false;
+    await appAlert('無法清除圖片快取，請稍後再試。');
+  }
 };
 
 const handleCheckVersion = async () => {
@@ -1199,8 +1219,15 @@ const disableNotificationForCurrentTrip = async () => {
           :icon="RefreshCw"
           title="重新載入"
           detail="重新開啟目前頁面"
-          :busy="isRefreshing"
+          :busy="isRefreshing || isClearingImageCache"
           @click="handleReload"
+        />
+        <SettingsRow
+          :icon="ImageOff"
+          title="清除圖片快取"
+          detail="重新向圖床下載行程照片"
+          :busy="isClearingImageCache"
+          @click="handleClearImageCache"
         />
         <SettingsRow
           v-if="userStore.user || userStore.myParticipant"

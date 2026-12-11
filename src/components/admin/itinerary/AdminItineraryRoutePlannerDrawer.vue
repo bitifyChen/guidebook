@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useWorkspaceGuard } from '@/composables/useWorkspaceGuard';
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronUp,
   CircleAlert,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-vue-next';
 import AdminDrawer from '@/components/admin/shared/AdminDrawer.vue';
 import AdminItineraryItemDrawer from './AdminItineraryItemDrawer.vue';
+import AdminItineraryItemForm from './AdminItineraryItemForm.vue';
 import AdminItineraryPlaceImport from './AdminItineraryPlaceImport.vue';
 import AdminItineraryRouteImport from './AdminItineraryRouteImport.vue';
 import AdminItineraryRouteItemEditor from './AdminItineraryRouteItemEditor.vue';
@@ -53,9 +55,12 @@ const routeResults = ref([]);
 const routeLoading = ref(false);
 const mapVisible = ref(false);
 const dirty = ref(false);
+const inlineEditor = ref(null);
+const mobileDetailsOpen = ref(false);
+const hasChanges = () => dirty.value || Boolean(inlineEditor.value?.dirty);
 useWorkspaceGuard({
-  dirty: () => props.open && dirty.value,
-  busy: () => props.open && props.saving,
+  dirty: () => props.open && hasChanges(),
+  busy: () => props.open && (props.saving || Boolean(inlineEditor.value?.busy)),
 });
 const mobilePanelExpanded = ref(false);
 const closeCommitted = ref(false);
@@ -134,6 +139,7 @@ const resetDraft = () => {
   routeResults.value = [];
   dirty.value = false;
   mapVisible.value = false;
+  mobileDetailsOpen.value = false;
   mobilePanelExpanded.value = false;
   closeCommitted.value = false;
   closePromptPending.value = false;
@@ -242,17 +248,37 @@ const selectItem = (id) => {
   mobilePanelExpanded.value = true;
 };
 
-const openImport = () => {
+const syncInlineEditor = async () => {
+  const editor = inlineEditor.value;
+  if (editor?.busy) return false;
+  return !editor?.dirty || (await editor.save());
+};
+
+const selectListItem = async (id) => {
+  if (selectedId.value !== id && !(await syncInlineEditor())) return;
+  selectedId.value = id;
+  mobileDetailsOpen.value = true;
+};
+
+const returnToList = async () => {
+  if (await syncInlineEditor()) mobileDetailsOpen.value = false;
+};
+
+const openImport = async () => {
+  if (!(await syncInlineEditor())) return;
   importOpen.value = true;
   placeImportOpen.value = false;
   mobilePanelExpanded.value = true;
+  mobileDetailsOpen.value = false;
 };
 
-const openPlaceImport = () => {
+const openPlaceImport = async () => {
+  if (!(await syncInlineEditor())) return;
   placeImportOpen.value = true;
   importOpen.value = false;
   moveItemId.value = '';
   mobilePanelExpanded.value = true;
+  mobileDetailsOpen.value = false;
 };
 
 const updateItem = ({ id = selectedId.value, field, value }) => {
@@ -295,9 +321,15 @@ const setMapVisible = (visible) => {
   moveItemId.value = '';
   importOpen.value = false;
   placeImportOpen.value = false;
+  mobileDetailsOpen.value = false;
 };
 
-const locateItem = (id) => {
+const showMapView = async () => {
+  if (await syncInlineEditor()) setMapVisible(true);
+};
+
+const locateItem = async (id) => {
+  if (!(await syncInlineEditor())) return;
   setMapVisible(true);
   selectedId.value = id;
   moveItemId.value = id;
@@ -322,6 +354,10 @@ const handleMapClick = ({ lat, lng }) => {
 const openSelectedDetails = (id = selectedId.value) => {
   selectedId.value = id;
   if (!selectedItem.value) return;
+  if (!mapVisible.value) {
+    mobileDetailsOpen.value = true;
+    return;
+  }
   itemDrawer.value = {
     open: true,
     session: itemDrawer.value.session + 1,
@@ -451,8 +487,14 @@ const removeSelectedItem = async () => {
 };
 
 const requestClose = async () => {
-  if (closeCommitted.value || closePromptPending.value || props.saving) return;
-  if (dirty.value && !props.saving) {
+  if (
+    closeCommitted.value ||
+    closePromptPending.value ||
+    props.saving ||
+    inlineEditor.value?.busy
+  )
+    return;
+  if (hasChanges()) {
     closePromptPending.value = true;
     try {
       await confirmAction('尚未儲存的行程編排內容將會消失。', '離開行程編排', {
@@ -471,7 +513,8 @@ const requestClose = async () => {
   emit('update:open', false);
 };
 
-const saveDraft = () => {
+const saveDraft = async () => {
+  if (props.saving || !(await syncInlineEditor())) return;
   const unnamed = draftItems.value.filter((item) => !item.location?.trim());
   if (unnamed.length) {
     ElMessage.warning(`仍有 ${unnamed.length} 個景點尚未命名。`);
@@ -482,8 +525,7 @@ const saveDraft = () => {
     ElMessage.warning(
       `仍有 ${unresolvedNewItems.value.length} 個新景點尚未在地圖定位。`
     );
-    selectedId.value = String(unresolvedNewItems.value[0].id);
-    locateItem(selectedId.value);
+    await locateItem(String(unresolvedNewItems.value[0].id));
     return;
   }
 
@@ -555,7 +597,7 @@ const saveDraft = () => {
             type="button"
             class="route-view-button"
             :aria-pressed="mapVisible"
-            @click="!mapVisible && setMapVisible(true)"
+            @click="!mapVisible && showMapView()"
           >
             <MapPinned :size="16" /> 地圖
           </button>
@@ -580,7 +622,12 @@ const saveDraft = () => {
 
       <div
         class="flex min-h-0 flex-1"
-        :class="{ 'route-planner-layout--map': mapVisible }"
+        :class="[
+          mapVisible
+            ? 'route-planner-layout--map'
+            : 'route-planner-layout--list',
+          { 'route-planner-layout--details': !mapVisible && mobileDetailsOpen },
+        ]"
       >
         <aside
           class="route-planner-panel relative z-10 flex min-h-0 min-w-0 flex-1 flex-col bg-white"
@@ -617,11 +664,9 @@ const saveDraft = () => {
               :scheduled-items="scheduledItems"
               :route-segments="routeSegments"
               :selected-id="selectedId"
-              :editable="!mapVisible"
+              :list-view="!mapVisible"
               @update-items="updateItems"
-              @update-item="updateItem"
-              @select="selectItem"
-              @edit="openSelectedDetails"
+              @select="mapVisible ? selectItem($event) : selectListItem($event)"
               @locate="locateItem"
             />
           </div>
@@ -663,6 +708,37 @@ const saveDraft = () => {
             @map-click="handleMapClick"
           />
         </div>
+        <section
+          v-else
+          class="route-planner-details min-h-0 min-w-0 flex-1 flex-col bg-slate-50"
+          aria-label="景點編輯"
+        >
+          <button
+            v-if="selectedItem"
+            type="button"
+            class="route-planner-back min-h-10 items-center gap-2 border-b border-slate-200 bg-white px-4 text-sm font-bold text-indigo-700"
+            @click="returnToList"
+          >
+            <ArrowLeft :size="16" /> 返回清單
+          </button>
+          <div v-if="selectedItem" class="min-h-0 flex-1">
+            <AdminItineraryItemForm
+              :key="selectedId"
+              ref="inlineEditor"
+              mode="edit"
+              :item="selectedItem"
+              inline
+              draft
+              lock-day
+              :available-items="draftItems"
+              :default-day="day"
+              @cancel="inlineEditor?.reset()"
+              @saved="handleDraftItemSaved"
+              @deleted="handleDraftItemDeleted"
+            />
+          </div>
+          <p v-else class="m-auto text-sm text-slate-500">本日尚無景點可編輯</p>
+        </section>
       </div>
 
       <div
@@ -674,7 +750,7 @@ const saveDraft = () => {
         <button
           type="button"
           class="h-11 rounded-xl border border-slate-200 bg-white px-5 text-sm font-black text-slate-600"
-          :disabled="saving || routeLoading"
+          :disabled="saving || routeLoading || inlineEditor?.busy"
           @click="requestClose"
         >
           取消
@@ -682,7 +758,7 @@ const saveDraft = () => {
         <button
           type="button"
           class="flex h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-black text-white disabled:opacity-50"
-          :disabled="saving || routeLoading"
+          :disabled="saving || routeLoading || inlineEditor?.busy"
           @click="saveDraft"
         >
           <Loader2 v-if="saving" :size="17" class="animate-spin" />
@@ -727,13 +803,22 @@ const saveDraft = () => {
   box-shadow: 0 1px 2px rgb(15 23 42 / 8%);
 }
 
-.route-planner-layout--map {
+.route-planner-layout--map,
+.route-planner-layout--list {
   display: grid;
   grid-template-columns: minmax(320px, 390px) minmax(0, 1fr);
 }
 
-.route-planner-layout--map .route-planner-panel {
+.route-planner-panel {
   border-right: 1px solid #e2e8f0;
+}
+
+.route-planner-details {
+  display: flex;
+}
+
+.route-planner-back {
+  display: none;
 }
 
 .route-planner-editor {
@@ -743,6 +828,24 @@ const saveDraft = () => {
 }
 
 @media (max-width: 900px) {
+  .route-planner-layout--list {
+    display: flex;
+  }
+
+  .route-planner-layout--list .route-planner-details,
+  .route-planner-layout--details .route-planner-panel {
+    display: none;
+  }
+
+  .route-planner-layout--details .route-planner-details,
+  .route-planner-back {
+    display: flex;
+  }
+
+  .route-planner-layout--list .route-planner-panel {
+    border-right: 0;
+  }
+
   .route-planner-layout--map {
     position: relative;
     display: block;

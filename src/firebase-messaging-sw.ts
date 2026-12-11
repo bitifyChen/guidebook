@@ -1,12 +1,16 @@
 /// <reference lib="webworker" />
 import { precacheAndRoute } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { CacheFirst } from 'workbox-strategies';
+import { CacheFirst, NetworkFirst } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 import { clientsClaim } from 'workbox-core';
 import { initializeApp } from 'firebase/app';
 import { getMessaging, onBackgroundMessage } from 'firebase/messaging/sw';
+import {
+  EXTERNAL_IMAGE_CACHE,
+  IMGBB_IMAGE_CACHE,
+} from './utils/itineraryImageCache';
 
 declare let self: ServiceWorkerGlobalScope;
 
@@ -19,13 +23,36 @@ self.addEventListener('message', (event) => {
 // 1. 讓 VitePWA 自動注入並快取本地靜態資源 (Index.html, JS, CSS 等)
 precacheAndRoute(self.__WB_MANIFEST);
 
-// 2. 搬移你原本的圖片快取邏輯到這裡 (處理外部圖片)
+// ImgBB 可能將暫時錯誤以圖片回傳。使用新快取，並重新向圖床驗證回應。
 registerRoute(
-  ({ url }) =>
-    url.origin === 'https://i.ibb.co' ||
-    url.origin === 'https://firebasestorage.googleapis.com',
+  ({ request, url }) =>
+    request.destination === 'image' && url.origin === 'https://i.ibb.co',
+  new NetworkFirst({
+    cacheName: IMGBB_IMAGE_CACHE,
+    networkTimeoutSeconds: 3,
+    fetchOptions: { cache: 'no-cache' },
+    plugins: [
+      {
+        async fetchDidSucceed({ response }) {
+          if (response.type !== 'opaque' && !response.ok) {
+            throw new Error(`ImgBB image request failed (${response.status})`);
+          }
+          return response;
+        },
+      },
+      new CacheableResponsePlugin({ statuses: [0, 200] }),
+      new ExpirationPlugin({
+        maxEntries: 100,
+        maxAgeSeconds: 60 * 60 * 24 * 30,
+      }),
+    ],
+  })
+);
+
+registerRoute(
+  ({ url }) => url.origin === 'https://firebasestorage.googleapis.com',
   new CacheFirst({
-    cacheName: 'external-images',
+    cacheName: EXTERNAL_IMAGE_CACHE,
     plugins: [
       new ExpirationPlugin({
         maxEntries: 100,
