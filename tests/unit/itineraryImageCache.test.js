@@ -11,6 +11,7 @@ import {
 const image = 'https://i.ibb.co/sample/spot.jpg';
 
 afterEach(() => {
+  localStorage.removeItem(IMAGE_REFRESH_KEY);
   sessionStorage.removeItem(IMAGE_REFRESH_KEY);
   vi.restoreAllMocks();
 });
@@ -29,7 +30,7 @@ describe('itinerary image refresh', () => {
   it('clears only image caches and uses fresh URLs after reload', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1234);
     const cacheStorage = { delete: vi.fn().mockResolvedValue(true) };
-    await clearItineraryImageCache(cacheStorage, sessionStorage);
+    await clearItineraryImageCache(cacheStorage, localStorage);
     expect(cacheStorage.delete.mock.calls).toEqual([
       [IMGBB_IMAGE_CACHE],
       [EXTERNAL_IMAGE_CACHE],
@@ -39,6 +40,21 @@ describe('itinerary image refresh', () => {
     const storageUrl =
       'https://firebasestorage.googleapis.com/v0/b/example/o/test.jpg?alt=media&token=fake';
     expect(imageUrl(storageUrl)).toBe(`${storageUrl}&_gb_image=1234`);
+    sessionStorage.clear();
+    expect(useItineraryImages().imageUrl(image)).toBe(
+      `${image}?_gb_image=1234`
+    );
+  });
+
+  it('reuses a refresh from an earlier version across cold launches', () => {
+    sessionStorage.setItem(IMAGE_REFRESH_KEY, 'old-refresh');
+    expect(useItineraryImages().imageUrl(image)).toBe(
+      `${image}?_gb_image=old-refresh`
+    );
+    sessionStorage.removeItem(IMAGE_REFRESH_KEY);
+    expect(useItineraryImages().imageUrl(image)).toBe(
+      `${image}?_gb_image=old-refresh`
+    );
   });
 
   it('preserves signed URLs and images outside the managed origins', () => {

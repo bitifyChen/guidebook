@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { precacheAndRoute } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { CacheFirst, NetworkFirst } from 'workbox-strategies';
+import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 import { clientsClaim } from 'workbox-core';
@@ -23,13 +23,12 @@ self.addEventListener('message', (event) => {
 // 1. 讓 VitePWA 自動注入並快取本地靜態資源 (Index.html, JS, CSS 等)
 precacheAndRoute(self.__WB_MANIFEST);
 
-// ImgBB 可能將暫時錯誤以圖片回傳。使用新快取，並重新向圖床驗證回應。
+// 顯示既有快取的同時驗證 ImgBB 回應，讓暫時錯誤圖片之後能被替換。
 registerRoute(
   ({ request, url }) =>
     request.destination === 'image' && url.origin === 'https://i.ibb.co',
-  new NetworkFirst({
+  new StaleWhileRevalidate({
     cacheName: IMGBB_IMAGE_CACHE,
-    networkTimeoutSeconds: 3,
     fetchOptions: { cache: 'no-cache' },
     plugins: [
       {

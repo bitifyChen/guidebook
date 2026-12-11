@@ -52,8 +52,8 @@ const isAppBooting = ref(true);
 const isAdminLayout = computed(() => route.meta.layout === 'admin');
 const {
   isWaitingForCovers,
-  remaining,
-  secondsRemaining,
+  readyCount,
+  totalCount,
   start: preloadCovers,
   skip: skipCoverLoading,
   stop: stopCoverLoading,
@@ -74,7 +74,6 @@ const initFrontendStores = () => {
 
 const updateAppIdentity = () => {
   const appName = tripStore.currentTrip?.title || 'Guidebook';
-  const startUrl = tripStore.currentTrip ? '/' : '/settings';
   document.title = appName;
   const appleTitle = document.querySelector(
     'meta[name="apple-mobile-web-app-title"]'
@@ -85,7 +84,8 @@ const updateAppIdentity = () => {
     name: appName,
     short_name: appName.slice(0, 12),
     description: `${appName} 旅程手冊`,
-    start_url: startUrl,
+    id: '/settings',
+    start_url: '/',
     scope: '/',
     display: 'standalone',
     theme_color: '#136A70',
@@ -141,6 +141,17 @@ onMounted(async () => {
       return;
     }
 
+    const isStandalone =
+      navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
+    if (
+      isStandalone &&
+      route.fullPath.toLowerCase() === '/settings' &&
+      travelStore.itinerary.length > 0
+    ) {
+      await router.replace('/');
+      if (disposed || tripStore.currentTripId !== tripId) return;
+    }
+
     const requestedDay = Number(route.query.day);
     const day = travelStore.config.some(({ day }) => day === requestedDay)
       ? requestedDay
@@ -153,7 +164,7 @@ onMounted(async () => {
             travelStore.nextActivity
           )?.cover
         : null;
-    preloadCovers(
+    await preloadCovers(
       getTripCoverUrls(
         travelStore.itinerary,
         travelStore.getDayItinerary(day),
@@ -202,12 +213,14 @@ onUnmounted(() => {
         </div>
         <div v-else class="app-loading-text">
           <span role="status">正在下載旅程封面</span>
-          <span class="app-loading-estimate">
-            {{
-              secondsRemaining
-                ? `預計還要 ${secondsRemaining} 秒`
-                : `還有 ${remaining} 張封面待下載`
-            }}
+          <span
+            class="app-loading-progress"
+            role="progressbar"
+            aria-label="已準備封面張數"
+            :aria-valuenow="readyCount"
+            :aria-valuemax="totalCount"
+          >
+            {{ readyCount }} / {{ totalCount }}
           </span>
         </div>
         <button
@@ -258,7 +271,7 @@ body {
   color: rgba(255, 255, 255, 0.84);
 }
 
-.app-loading-estimate {
+.app-loading-progress {
   display: block;
   margin-top: 8px;
   font-size: 14px;

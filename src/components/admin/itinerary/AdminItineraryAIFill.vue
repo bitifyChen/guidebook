@@ -6,7 +6,7 @@ import {
   applyItineraryAIFill,
   getItineraryAIFillSnapshot,
 } from '@/api/itinerary';
-import { uploadImage } from '@/api/storage';
+import { uploadItineraryImage } from '@/utils/itineraryImageUpload';
 import {
   buildAIFillPreview,
   AI_FILL_FORMAT_VERSION,
@@ -238,7 +238,7 @@ const apply = async () => {
       changes,
       files,
       uploaded,
-      uploader: uploadImage,
+      uploader: uploadItineraryImage,
       onProgress: (done, total) => {
         progress.value = `已上傳 ${done} / ${total} 張圖片`;
       },

@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AdminItineraryItemForm from '@/components/admin/itinerary/AdminItineraryItemForm.vue';
+import { uploadItineraryImage } from '@/utils/itineraryImageUpload';
 import {
   deleteItineraryItem,
   patchItineraryItem,
@@ -15,6 +16,9 @@ vi.mock('@/api/itinerary', () => ({
 
 vi.mock('@/api/storage', () => ({
   uploadImage: vi.fn(),
+}));
+vi.mock('@/utils/itineraryImageUpload', () => ({
+  uploadItineraryImage: vi.fn(),
 }));
 
 vi.mock('@/store/travelStore', () => ({
@@ -51,6 +55,41 @@ beforeEach(() => {
 });
 
 describe('Admin itinerary item form draft mode', () => {
+  it('prepares pasted covers and selected gallery files through the itinerary uploader', async () => {
+    const cover = new File(['cover'], 'cover.png', { type: 'image/png' });
+    const gallery = new File(['gallery'], 'gallery.jpg', {
+      type: 'image/jpeg',
+    });
+    const coverUrl = 'https://i.ibb.co/cover.webp';
+    const galleryUrl = 'https://i.ibb.co/gallery.webp';
+    uploadItineraryImage
+      .mockResolvedValueOnce(coverUrl)
+      .mockResolvedValueOnce(galleryUrl);
+    const wrapper = mount(AdminItineraryItemForm, {
+      props: { item: createItem(), mode: 'edit', draft: true, inline: true },
+    });
+    await flushPromises();
+
+    await wrapper.get('input[placeholder="封面圖片 URL"]').trigger('paste', {
+      clipboardData: { files: [cover] },
+    });
+    const galleryInput = wrapper.get('input[type="file"][multiple]');
+    Object.defineProperty(galleryInput.element, 'files', { value: [gallery] });
+    await galleryInput.trigger('change');
+    await flushPromises();
+    await wrapper.get('form').trigger('submit');
+
+    expect(uploadItineraryImage.mock.calls).toEqual([
+      [cover],
+      [gallery, { maxEdge: 1440 }],
+    ]);
+    expect(wrapper.emitted('saved')[0][0].item).toMatchObject({
+      cover: coverUrl,
+      images: [galleryUrl],
+    });
+    wrapper.unmount();
+  });
+
   it('keeps unfinished inline edits when the calculated drive changes', async () => {
     const item = createItem();
     const wrapper = mount(AdminItineraryItemForm, {

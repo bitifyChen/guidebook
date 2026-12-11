@@ -7,7 +7,7 @@ import {
   patchItineraryItem,
   postItineraryItem,
 } from '@/api/itinerary';
-import { uploadImage } from '@/api/storage';
+import { uploadItineraryImage } from '@/utils/itineraryImageUpload';
 import {
   getClipboardImageFiles,
   uploadClipboardImages,
@@ -224,33 +224,42 @@ const applyMapUrlCoordinates = () => {
 };
 
 const handleCoverUpload = async (event) => {
-  const file = event.target.files?.[0];
+  const input = event.currentTarget;
+  const file = input.files?.[0];
   if (!file) return;
 
   isUploadingCover.value = true;
   try {
-    currentItem.value.cover = await uploadImage(file);
+    currentItem.value.cover = await uploadItineraryImage(file);
   } catch (error) {
     await appAlert(`封面上傳失敗：${error.message}`);
   } finally {
     isUploadingCover.value = false;
-    event.target.value = '';
+    input.value = '';
   }
 };
 
+const uploadGalleryImage = (file) =>
+  uploadItineraryImage(file, { maxEdge: 1440 });
+
 const handleImagesUpload = async (event) => {
-  const files = Array.from(event.target.files || []);
+  const input = event.currentTarget;
+  const files = Array.from(input.files || []);
   if (!files.length) return;
 
   isUploadingImages.value = true;
   try {
-    const urls = await Promise.all(files.map((file) => uploadImage(file)));
-    currentItem.value.images.push(...urls);
+    const draft = currentItem.value;
+    for (const file of files) {
+      const url = await uploadGalleryImage(file);
+      if (currentItem.value !== draft) return;
+      draft.images.push(url);
+    }
   } catch (error) {
     await appAlert(`圖片上傳失敗：${error.message}`);
   } finally {
     isUploadingImages.value = false;
-    event.target.value = '';
+    input.value = '';
   }
 };
 
@@ -259,7 +268,10 @@ const handleCoverPaste = async (event) => {
 
   isUploadingCover.value = true;
   try {
-    const { urls } = await uploadClipboardImages(event, { multiple: false });
+    const { urls } = await uploadClipboardImages(event, {
+      multiple: false,
+      uploader: uploadItineraryImage,
+    });
     if (urls[0]) currentItem.value.cover = urls[0];
   } catch (error) {
     await appAlert(`封面上傳失敗：${error.message}`);
@@ -273,7 +285,9 @@ const handleGalleryPaste = async (event) => {
 
   isUploadingImages.value = true;
   try {
-    const { urls } = await uploadClipboardImages(event);
+    const { urls } = await uploadClipboardImages(event, {
+      uploader: uploadGalleryImage,
+    });
     if (urls.length) currentItem.value.images.push(...urls);
   } catch (error) {
     await appAlert(`圖片上傳失敗：${error.message}`);

@@ -2,27 +2,45 @@ export const IMGBB_IMAGE_CACHE = 'imgbb-images-v2';
 export const EXTERNAL_IMAGE_CACHE = 'external-images';
 export const IMAGE_REFRESH_KEY = 'guidebook_image_refresh';
 
-export function getItineraryImageUrl(source, refreshToken) {
-  if (!source || !refreshToken) return source;
-
-  let url;
+export function getItineraryImageCacheName(source) {
   try {
-    url = new URL(source);
+    const { origin } = new URL(source);
+    if (origin === 'https://i.ibb.co') return IMGBB_IMAGE_CACHE;
+    if (origin === 'https://firebasestorage.googleapis.com')
+      return EXTERNAL_IMAGE_CACHE;
   } catch {
-    return source;
+    // Other images use the browser's own cache and load when displayed.
   }
-  const managedImage =
-    url.origin === 'https://i.ibb.co' ||
-    url.origin === 'https://firebasestorage.googleapis.com';
-  if (!managedImage || url.searchParams.has('X-Goog-Signature')) return source;
+  return null;
+}
 
+export function getItineraryImageUrl(source, refreshToken) {
+  if (!refreshToken || !getItineraryImageCacheName(source)) return source;
+  const url = new URL(source);
+  if (url.searchParams.has('X-Goog-Signature')) return source;
   url.searchParams.set('_gb_image', refreshToken);
   return url.href;
 }
 
+export async function getCachedItineraryImageUrls(
+  cacheStorage = globalThis.caches
+) {
+  const names = await cacheStorage.keys();
+  const imageCaches = names.filter(
+    (name) => name === IMGBB_IMAGE_CACHE || name === EXTERNAL_IMAGE_CACHE
+  );
+  const requests = await Promise.all(
+    imageCaches.map(async (name) => {
+      const cache = await cacheStorage.open(name);
+      return cache.keys();
+    })
+  );
+  return new Set(requests.flat().map((request) => request.url));
+}
+
 export async function clearItineraryImageCache(
   cacheStorage = globalThis.caches,
-  storage = globalThis.sessionStorage
+  storage = globalThis.localStorage
 ) {
   if (cacheStorage) {
     await Promise.all([

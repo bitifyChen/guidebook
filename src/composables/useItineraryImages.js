@@ -6,7 +6,11 @@ import {
 
 const getRefreshToken = () => {
   try {
-    return globalThis.sessionStorage?.getItem(IMAGE_REFRESH_KEY);
+    const saved = globalThis.localStorage?.getItem(IMAGE_REFRESH_KEY);
+    if (saved) return saved;
+    const previous = globalThis.sessionStorage?.getItem(IMAGE_REFRESH_KEY);
+    if (previous) globalThis.localStorage?.setItem(IMAGE_REFRESH_KEY, previous);
+    return previous;
   } catch {
     return null;
   }

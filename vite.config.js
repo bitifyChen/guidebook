@@ -61,6 +61,9 @@ const releaseManifestPlugin = () => ({
 // https://vitejs.dev/config/
 export default defineConfig({
   base: '/',
+  optimizeDeps: {
+    exclude: ['@jsquash/webp/encode.js'],
+  },
   define: {
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
   },
@@ -90,7 +93,8 @@ export default defineConfig({
         name: 'Guidebook',
         short_name: 'Guidebook',
         description: '旅程手冊',
-        start_url: '/settings',
+        id: '/settings',
+        start_url: '/',
         scope: '/',
         display: 'standalone',
         theme_color: '#136A70',

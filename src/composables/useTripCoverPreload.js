@@ -1,5 +1,9 @@
 import { onScopeDispose, ref } from 'vue';
 import { useItineraryImages } from '@/composables/useItineraryImages';
+import {
+  getCachedItineraryImageUrls,
+  getItineraryImageCacheName,
+} from '@/utils/itineraryImageCache';
 
 const PARALLEL_DOWNLOADS = 4;
 const COVER_TIMEOUT_MS = 5000;
@@ -34,14 +38,12 @@ function requestCover(url, priority, signal) {
 export function useTripCoverPreload() {
   const { imageUrl, retryImage } = useItineraryImages();
   const isWaitingForCovers = ref(false);
-  const remaining = ref(0);
-  const secondsRemaining = ref(0);
+  const readyCount = ref(0);
+  const totalCount = ref(0);
   let download;
-  let countdown;
   let waitLimit;
 
   function skip() {
-    clearInterval(countdown);
     clearTimeout(waitLimit);
     isWaitingForCovers.value = false;
   }
@@ -49,77 +51,71 @@ export function useTripCoverPreload() {
   function stop() {
     skip();
     download?.abort();
-    remaining.value = 0;
-    secondsRemaining.value = 0;
+    readyCount.value = 0;
+    totalCount.value = 0;
   }
 
-  function start(sources) {
+  async function start(sources) {
     stop();
-    if (!sources.length || navigator.onLine === false) return;
+    const cacheableSources = sources.filter(getItineraryImageCacheName);
+    if (
+      !cacheableSources.length ||
+      !navigator.onLine ||
+      !navigator.serviceWorker?.controller ||
+      !globalThis.caches
+    )
+      return;
 
     download = new AbortController();
     const { signal } = download;
+    let cached;
+    try {
+      cached = await getCachedItineraryImageUrls();
+    } catch {
+      // Skip optional preloading when the browser cannot access its cache.
+      return;
+    }
+    if (signal.aborted) return;
+
+    const missing = cacheableSources.filter(
+      (source) => !cached.has(new URL(imageUrl(source)).href)
+    );
+    totalCount.value = cacheableSources.length;
+    readyCount.value = cacheableSources.length - missing.length;
+    if (!missing.length) return;
+
     let nextIndex = 0;
-    let completed = 0;
-    let downloadTime = 0;
-    let estimatedEnd;
-    remaining.value = sources.length;
     isWaitingForCovers.value = true;
-
-    function updateCountdown() {
-      secondsRemaining.value = Math.max(
-        0,
-        Math.ceil((estimatedEnd - Date.now()) / 1000)
-      );
-    }
-
-    function updateEstimate() {
-      const average = completed
-        ? Math.max(250, downloadTime / completed)
-        : 1000;
-      estimatedEnd =
-        Date.now() + Math.ceil(remaining.value / PARALLEL_DOWNLOADS) * average;
-      updateCountdown();
-    }
-
-    updateEstimate();
-    countdown = setInterval(updateCountdown, 250);
     waitLimit = setTimeout(skip, MAX_FOREGROUND_WAIT_MS);
 
     async function downloadCovers() {
-      while (!signal.aborted && nextIndex < sources.length) {
+      while (!signal.aborted && nextIndex < missing.length) {
         const index = nextIndex++;
-        const source = sources[index];
+        const source = missing[index];
         const placeFirst = index === 0 && isWaitingForCovers.value;
-        const startedAt = Date.now();
-        const result = await requestCover(
+        let result = await requestCover(
           imageUrl(source),
           placeFirst ? 'high' : 'low',
           signal
         );
         if (signal.aborted) return;
         if (result === 'failed' && retryImage(source)) {
-          await requestCover(imageUrl(source), 'low', signal);
+          result = await requestCover(imageUrl(source), 'low', signal);
         }
-        if (signal.aborted) return;
-
-        completed++;
-        downloadTime += Date.now() - startedAt;
-        remaining.value--;
-        if (isWaitingForCovers.value) updateEstimate();
+        if (!signal.aborted && result === 'loaded') readyCount.value++;
       }
     }
 
     const workers = Array.from(
-      { length: Math.min(PARALLEL_DOWNLOADS, sources.length) },
+      { length: Math.min(PARALLEL_DOWNLOADS, missing.length) },
       downloadCovers
     );
-    return Promise.all(workers).finally(() => {
+    Promise.allSettled(workers).then(() => {
       if (!signal.aborted) skip();
     });
   }
 
   onScopeDispose(stop);
 
-  return { isWaitingForCovers, remaining, secondsRemaining, start, skip, stop };
+  return { isWaitingForCovers, readyCount, totalCount, start, skip, stop };
 }

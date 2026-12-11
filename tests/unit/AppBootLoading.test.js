@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import App from '@/App.vue';
+import { IMGBB_IMAGE_CACHE } from '@/utils/itineraryImageCache';
 
 const { tripStore, travelStore } = vi.hoisted(() => ({
   tripStore: {
@@ -14,8 +15,9 @@ const { tripStore, travelStore } = vi.hoisted(() => ({
     setNow: vi.fn(),
     currentDay: 1,
     config: [{ day: 1 }],
-    itinerary: [{ cover: '/cover.webp' }],
-    getDayItinerary: () => [{ cover: '/cover.webp' }],
+    itinerary: [{ cover: 'https://i.ibb.co/trip/cover.webp' }],
+    allItinerary: [],
+    getDayItinerary: () => [{ cover: 'https://i.ibb.co/trip/cover.webp' }],
   },
 }));
 
@@ -56,6 +58,11 @@ afterEach(() => {
 it('offers skip after itinerary data resolves and mounts the destination without waiting for its cover', async () => {
   let finishItinerary;
   let image;
+  vi.stubGlobal('navigator', {
+    onLine: true,
+    serviceWorker: { controller: {} },
+  });
+  vi.stubGlobal('caches', { keys: async () => [] });
   travelStore.init.mockReturnValue(
     new Promise((resolve) => {
       finishItinerary = resolve;
@@ -88,8 +95,8 @@ it('offers skip after itinerary data resolves and mounts the destination without
   finishItinerary();
   await flushPromises();
   expect(wrapper.text()).toContain('正在下載旅程封面');
-  expect(wrapper.text()).toContain('預計還要');
-  expect(image.src).toBe('/cover.webp');
+  expect(wrapper.get('[role="progressbar"]').text()).toBe('0 / 1');
+  expect(image.src).toBe('https://i.ibb.co/trip/cover.webp');
   await wrapper.get('.app-loading-skip').trigger('click');
 
   expect(wrapper.text()).toContain('Day 1 行程');
@@ -99,3 +106,39 @@ it('offers skip after itinerary data resolves and mounts the destination without
   await flushPromises();
   expect(wrapper.text()).toContain('Day 1 行程');
 });
+
+it.each([
+  { standalone: true, expected: '概覽' },
+  { standalone: false, expected: '我的' },
+])(
+  'opens the right page from the old settings entry when standalone=$standalone',
+  async ({ standalone, expected }) => {
+    travelStore.init.mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', {
+      standalone,
+      onLine: true,
+      serviceWorker: { controller: {} },
+    });
+    vi.stubGlobal('caches', {
+      keys: async () => [IMGBB_IMAGE_CACHE],
+      open: async () => ({
+        keys: async () => [{ url: travelStore.itinerary[0].cover }],
+      }),
+    });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div>概覽</div>' } },
+        { path: '/settings', component: { template: '<div>我的</div>' } },
+      ],
+    });
+    await router.push('/settings');
+    wrapper = mount(App, { global: { plugins: [router] } });
+    await flushPromises();
+    expect(wrapper.text()).toBe(expected);
+    expect(wrapper.find('.app-loading-screen').exists()).toBe(false);
+
+    await router.push('/settings');
+    expect(wrapper.text()).toBe('我的');
+  }
+);
