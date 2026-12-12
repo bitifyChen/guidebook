@@ -1,7 +1,14 @@
 <script setup>
 import DataStatusNotice from '@/components/DataStatusNotice.vue';
-import { ref, watch, computed, nextTick, onDeactivated } from 'vue';
-import { useRoute } from 'vue-router';
+import {
+  ref,
+  watch,
+  computed,
+  nextTick,
+  onActivated,
+  onDeactivated,
+} from 'vue';
+import { onBeforeRouteLeave, useRoute } from 'vue-router';
 import ItineraryCard from '@/components/ItineraryCard.vue';
 import ItineraryTimingDrawer from '@/components/ItineraryTimingDrawer.vue';
 import { useTravelStore } from '@/store/travelStore';
@@ -32,7 +39,42 @@ const timingDrawer = ref({
   actualTime: '',
   isSaving: false,
 });
-onDeactivated(() => { timingDrawer.value.open = false; });
+let savedScrollPosition;
+let focusedStop;
+const focusRequestedStop = () => {
+  const { stop, day } = route.query;
+  if (
+    !stop ||
+    route.path.toLowerCase() !== '/itinerary' ||
+    Number(day) !== activeDay.value
+  )
+    return;
+  const card = document.getElementById('itinerary-stop-' + stop);
+  if (!card?.isConnected || card === focusedStop) return;
+  focusedStop = card;
+  card.scrollIntoView({ block: 'center', behavior: 'instant' });
+};
+watch(
+  () => route.fullPath,
+  () => nextTick(focusRequestedStop),
+  { flush: 'post' }
+);
+
+onBeforeRouteLeave(() => {
+  focusedStop = null;
+  savedScrollPosition = { day: activeDay.value, top: window.scrollY };
+});
+
+onActivated(() => {
+  if (route.query.stop) nextTick(focusRequestedStop);
+  else if (savedScrollPosition?.day === activeDay.value) {
+    window.scrollTo({ top: savedScrollPosition.top, behavior: 'instant' });
+  }
+});
+
+onDeactivated(() => {
+  timingDrawer.value.open = false;
+});
 const itinerary = computed(() => {
   const items = travelStore.dailyItinerary;
   return items.map((item, index) => {
@@ -81,16 +123,37 @@ const itinerary = computed(() => {
 const itineraryById = computed(
   () => new Map(itinerary.value.map((item) => [item.id, item]))
 );
-const dayHero = computed(() => getItineraryDayHero(itinerary.value));
-const heroImageFailed = ref(false);
-const { imageUrl, retryImage, imageCrossOrigin } = useItineraryImages();
-
-watch(
-  [activeDay, () => dayHero.value?.cover],
-  () => {
-    heroImageFailed.value = false;
-  }
+const preferredDayHero = computed(() => getItineraryDayHero(itinerary.value));
+const failedHeroCovers = ref(new Set());
+const dayHero = computed(() =>
+  getItineraryDayHero(
+    itinerary.value.filter((item) => !failedHeroCovers.value.has(item.cover))
+  )
 );
+const { imageUrl, retryImage, imageCrossOrigin } = useItineraryImages();
+const heroImageUrl = computed(() =>
+  dayHero.value ? imageUrl(dayHero.value.cover) : ''
+);
+const loadedHeroUrl = ref('');
+const heroName = computed(() =>
+  loadedHeroUrl.value === heroImageUrl.value && dayHero.value
+    ? dayHero.value.location
+    : preferredDayHero.value?.location
+);
+
+const handleHeroLoad = ({ currentTarget }) => {
+  if (currentTarget.getAttribute('src') === heroImageUrl.value) {
+    loadedHeroUrl.value = heroImageUrl.value;
+  }
+};
+
+const handleHeroError = ({ currentTarget }) => {
+  const source = dayHero.value?.cover;
+  if (!source || currentTarget.getAttribute('src') !== heroImageUrl.value)
+    return;
+  loadedHeroUrl.value = '';
+  if (!retryImage(source)) failedHeroCovers.value.add(source);
+};
 watch(
   () => [route.query.day, days.value],
   ([queryDay, totalDays]) => {
@@ -287,7 +350,7 @@ const saveTimingAdjustment = async ({ actualTime, arrivalPolicy = '' }) => {
       <div :key="activeDay">
         <section
           class="day-cover relative isolate overflow-hidden bg-[#136a70]"
-          :class="{ 'day-cover--empty': !dayHero }"
+          :class="{ 'day-cover--empty': !preferredDayHero }"
         >
           <h1 class="sr-only">
             {{
@@ -298,26 +361,29 @@ const saveTimingAdjustment = async ({ actualTime, arrivalPolicy = '' }) => {
             · 第 {{ activeDay }} 天行程
           </h1>
           <img
-            v-if="dayHero && !heroImageFailed"
-            :src="imageUrl(dayHero.cover)"
+            v-if="dayHero"
+            v-show="loadedHeroUrl === heroImageUrl"
+            :key="heroImageUrl"
+            :src="heroImageUrl"
             :crossorigin="imageCrossOrigin(dayHero.cover)"
             :alt="dayHero.location || '當日旅程照片'"
             class="absolute inset-0 h-full w-full object-cover object-[center_58%]"
             fetchpriority="high"
-            @error="heroImageFailed = !retryImage(dayHero.cover)"
+            @load="handleHeroLoad"
+            @error="handleHeroError"
           />
           <div
             class="absolute inset-0 bg-gradient-to-b from-[#102e35]/35 via-transparent to-[#102e35]/85"
             aria-hidden="true"
           ></div>
           <div
-            v-if="dayHero"
+            v-if="preferredDayHero"
             class="absolute bottom-12 left-6 right-6 text-white"
           >
             <p
               class="truncate text-[24px] font-black leading-tight tracking-tight"
             >
-              {{ dayHero.location }}
+              {{ heroName }}
             </p>
           </div>
         </section>
@@ -330,21 +396,26 @@ const saveTimingAdjustment = async ({ actualTime, arrivalPolicy = '' }) => {
             :error="travelStore.loadError"
             @retry="travelStore.init({ force: true })"
           />
-          <ItineraryCard
+          <div
             v-for="(item, idx) in itinerary"
             :key="item.id"
-            :item="item"
-            :parent-item="
-              item.parentId ? itineraryById.get(item.parentId) : null
-            "
-            :isNow="item.id === travelStore.currentActivity?.id"
-            :isNext="item.id === travelStore.nextActivity?.id"
-            :isLast="idx === itinerary.length - 1"
-            :featured="false"
-            :eager-cover="idx < EAGER_CARD_COUNT"
-            :can-manage-timing="userStore.canManageCurrentTripTiming"
-            @adjust-timing="openTimingAdjustment"
-          />
+            :id="'itinerary-stop-' + item.id"
+            @vue:mounted="nextTick(focusRequestedStop)"
+          >
+            <ItineraryCard
+              :item="item"
+              :parent-item="
+                item.parentId ? itineraryById.get(item.parentId) : null
+              "
+              :isNow="item.id === travelStore.currentActivity?.id"
+              :isNext="item.id === travelStore.nextActivity?.id"
+              :isLast="idx === itinerary.length - 1"
+              :featured="false"
+              :eager-cover="idx < EAGER_CARD_COUNT"
+              :can-manage-timing="userStore.canManageCurrentTripTiming"
+              @adjust-timing="openTimingAdjustment"
+            />
+          </div>
           <div
             v-if="
               itinerary.length === 0 &&

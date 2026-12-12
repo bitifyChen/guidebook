@@ -2,6 +2,28 @@ export const IMGBB_IMAGE_CACHE = 'imgbb-images-v3';
 export const LEGACY_IMGBB_IMAGE_CACHE = 'imgbb-images-v2';
 export const EXTERNAL_IMAGE_CACHE = 'external-images';
 export const IMAGE_REFRESH_KEY = 'guidebook_image_refresh';
+const REFRESH_PARAMETER = '_gb_image';
+const RETRY_PARAMETER = '_gb_retry';
+
+export function getItineraryImageCacheKey(source) {
+  const url = new URL(source);
+  // Recover photos downloaded under the retry URLs used by older versions.
+  const oldRetry = url.searchParams
+    .get(REFRESH_PARAMETER)
+    ?.startsWith('retry-');
+  if (url.searchParams.has(RETRY_PARAMETER) || oldRetry) {
+    url.search = url.search
+      .slice(1)
+      .split('&')
+      .filter(
+        (part) =>
+          !part.startsWith(`${RETRY_PARAMETER}=`) &&
+          !(oldRetry && part.startsWith(`${REFRESH_PARAMETER}=`))
+      )
+      .join('&');
+  }
+  return url.href;
+}
 
 export function getItineraryImageCacheName(source) {
   try {
@@ -15,11 +37,25 @@ export function getItineraryImageCacheName(source) {
   return null;
 }
 
-export function getItineraryImageUrl(source, refreshToken) {
-  if (!refreshToken || !getItineraryImageCacheName(source)) return source;
+export function getItineraryImageUrl(source, refreshToken, retryToken) {
+  if ((!refreshToken && !retryToken) || !getItineraryImageCacheName(source))
+    return source;
   const url = new URL(source);
   if (url.searchParams.has('X-Goog-Signature')) return source;
-  url.searchParams.set('_gb_image', refreshToken);
+  const parameters = url.search
+    .slice(1)
+    .split('&')
+    .filter(
+      (part) =>
+        part &&
+        !(refreshToken && part.startsWith(`${REFRESH_PARAMETER}=`)) &&
+        !part.startsWith(`${RETRY_PARAMETER}=`)
+    );
+  if (refreshToken)
+    parameters.push(`${REFRESH_PARAMETER}=${encodeURIComponent(refreshToken)}`);
+  if (retryToken)
+    parameters.push(`${RETRY_PARAMETER}=${encodeURIComponent(retryToken)}`);
+  url.search = parameters.join('&');
   return url.href;
 }
 
@@ -52,7 +88,9 @@ export async function getCachedItineraryImageUrls(
       return cache.keys();
     })
   );
-  return new Set(requests.flat().map((request) => request.url));
+  return new Set(
+    requests.flat().map((request) => getItineraryImageCacheKey(request.url))
+  );
 }
 
 export async function clearItineraryImageCache(

@@ -1800,7 +1800,13 @@ const destroyMap = () => {
   hasAutoFit = false;
 };
 
+const locationWaitExpired = ref(false);
+let locationWaitTimer;
 const subscribeData = () => {
+  clearTimeout(locationWaitTimer);
+  unsubscribeLocations?.();
+  unsubscribeGatheringPoints?.();
+  locationWaitExpired.value = false;
   if (!tripStore.currentTripId || tripStore.isPublicTrip) {
     rawLocations.value = [];
     gatheringPoints.value = [];
@@ -1809,12 +1815,14 @@ const subscribeData = () => {
   }
 
   isLoading.value = true;
-  if (unsubscribeLocations) unsubscribeLocations();
-  if (unsubscribeGatheringPoints) unsubscribeGatheringPoints();
+  locationWaitTimer = setTimeout(() => {
+    locationWaitExpired.value = true;
+  }, 8000);
 
   unsubscribeLocations = subscribeTripLocations(
     tripStore.currentTripId,
     (rows) => {
+      clearTimeout(locationWaitTimer);
       rawLocations.value = rows;
       rows.forEach((item) => {
         historyTrackCache.delete(
@@ -1901,6 +1909,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  clearTimeout(locationWaitTimer);
   historyRequestSequence += 1;
   multiHistoryRequestSequence += 1;
   historyTrackCache.clear();
@@ -1971,10 +1980,19 @@ onUnmounted(() => {
 
     <div
       v-if="isLoading && !tripStore.isPublicTrip"
-      class="absolute inset-0 z-[500] flex flex-col items-center justify-center bg-white/80 backdrop-blur-sm"
+      role="status"
+      class="absolute inset-x-4 top-4 z-[500] mx-auto flex w-fit max-w-full items-center gap-2 rounded-2xl bg-white px-4 py-2 text-sm font-bold text-slate-700 shadow"
     >
-      <RefreshCw :size="24" class="animate-spin text-orange-500" />
-      <p class="mt-3 text-sm font-black text-slate-500">讀取位置中</p>
+      <RefreshCw v-if="!locationWaitExpired" :size="16" class="animate-spin" />
+      {{ locationWaitExpired ? '暫時無法取得成員位置' : '讀取位置中' }}
+      <button
+        v-if="locationWaitExpired"
+        type="button"
+        class="min-h-11 px-2 text-[var(--travel-teal)]"
+        @click="subscribeData"
+      >
+        重試
+      </button>
     </div>
 
     <GatheringPointEditor

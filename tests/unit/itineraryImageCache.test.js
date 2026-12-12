@@ -3,6 +3,8 @@ import { useItineraryImages } from '@/composables/useItineraryImages';
 import {
   clearItineraryImageCache,
   EXTERNAL_IMAGE_CACHE,
+  getCachedItineraryImageUrls,
+  getItineraryImageCacheKey,
   getItineraryImageUrl,
   IMAGE_REFRESH_KEY,
   IMGBB_IMAGE_CACHE,
@@ -25,9 +27,33 @@ describe('itinerary image refresh', () => {
     expect(imageUrl(image)).toBe(image);
     expect(retryImage(image)).toBe(true);
     const retried = imageUrl(image);
-    expect(new URL(retried).searchParams.get('_gb_image')).toMatch(/^retry-/);
+    expect(new URL(retried).searchParams.has('_gb_retry')).toBe(true);
+    expect(getItineraryImageCacheKey(retried)).toBe(image);
     expect(retryImage(image)).toBe(false);
     expect(imageUrl(image)).toBe(retried);
+  });
+
+  it('uses the original cache identity for recovered images and preserves the refresh generation', async () => {
+    const storageUrl =
+      'https://firebasestorage.googleapis.com/sample/photo.jpg?alt=media&token=a%20b';
+    const refreshed = getItineraryImageUrl(storageUrl, '1234');
+    const retried = getItineraryImageUrl(storageUrl, '1234', '2345');
+    expect(getItineraryImageCacheKey(retried)).toBe(refreshed);
+    expect(refreshed).toContain('token=a%20b');
+    expect(getItineraryImageCacheKey(refreshed)).not.toBe(storageUrl);
+
+    const legacyRetry = `${image}?_gb_image=retry-1000`;
+    const caches = {
+      keys: async () => [IMGBB_IMAGE_CACHE, EXTERNAL_IMAGE_CACHE],
+      open: async (name) => ({
+        keys: async () => [
+          { url: name === IMGBB_IMAGE_CACHE ? legacyRetry : retried },
+        ],
+      }),
+    };
+    expect(await getCachedItineraryImageUrls(caches)).toEqual(
+      new Set([image, refreshed])
+    );
   });
 
   it('clears only image caches and uses fresh URLs after reload', async () => {

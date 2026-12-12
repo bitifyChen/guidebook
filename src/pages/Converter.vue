@@ -16,13 +16,13 @@ import FrontendBottomDrawer from '@/components/FrontendBottomDrawer.vue';
 
 const loading = ref(false);
 const rates = ref({});
-const lastUpdated = ref(null);
+const rateError = ref(false);
+let requestId = 0;
 const tripStore = useTripStore();
 
 const form = reactive({
   baseCurrency: 'TWD',
   targetCurrency: tripStore.currencyCode,
-  baseAmount: '',
   targetAmount: '',
 });
 
@@ -39,59 +39,44 @@ const selectCurrency = (code) => {
   showPicker.value = false;
 };
 
+const rate = computed(() => rates.value[form.targetCurrency]);
+const baseAmount = computed(() => {
+  if (!form.targetAmount) return '0.00';
+  return rate.value ? (Number(form.targetAmount) / rate.value).toFixed(2) : '—';
+});
+
 const swapCurrencies = () => {
-  const temp = form.baseCurrency;
-  form.baseCurrency = form.targetCurrency;
-  form.targetCurrency = temp;
-  updateBaseAmount();
+  if (rate.value && form.targetAmount)
+    form.targetAmount = String(Number(baseAmount.value));
+  [form.baseCurrency, form.targetCurrency] = [
+    form.targetCurrency,
+    form.baseCurrency,
+  ];
 };
 
 const fetchRates = async () => {
+  const id = ++requestId;
   loading.value = true;
+  rateError.value = false;
+  rates.value = {};
   const data = await getExchangeRates(form.baseCurrency);
-  if (data) {
-    rates.value = data.rates;
-    lastUpdated.value = new Date(
-      data.time_last_update_unix * 1000
-    ).toLocaleString();
-    updateTargetAmount();
-  }
+  if (id !== requestId) return;
+  rates.value = data?.rates || {};
+  rateError.value = !rate.value;
   loading.value = false;
 };
 
-const updateTargetAmount = () => {
-  if (!form.baseAmount) {
-    form.targetAmount = '';
-    return;
-  }
-  const rate = rates.value[form.targetCurrency];
-  if (rate)
-    form.targetAmount = Math.round(
-      parseFloat(form.baseAmount) * rate
-    ).toString();
-};
-
-const updateBaseAmount = () => {
-  if (!form.targetAmount) {
-    form.baseAmount = '';
-    return;
-  }
-  const rate = rates.value[form.targetCurrency];
-  if (rate) form.baseAmount = (parseFloat(form.targetAmount) / rate).toFixed(2);
-};
-
 watch(() => form.baseCurrency, fetchRates);
-watch(() => form.targetCurrency, updateTargetAmount);
 
 const handleKeyPress = (key) => {
   if (key === 'delete') {
     form.targetAmount = form.targetAmount.slice(0, -1);
   } else if (key === '.') {
-    if (!form.targetAmount.includes('.')) form.targetAmount += '.';
+    if (!form.targetAmount.includes('.'))
+      form.targetAmount = (form.targetAmount || '0') + '.';
   } else {
     if (form.targetAmount.length < 12) form.targetAmount += key;
   }
-  updateBaseAmount();
 };
 
 onMounted(() => {
@@ -118,8 +103,12 @@ const currentTarget = computed(() =>
           <p
             class="text-[10px] font-black text-slate-600 uppercase tracking-widest tabular-nums"
           >
-            1 {{ form.baseCurrency }} ≈
-            {{ rates[form.targetCurrency] || '...' }} {{ form.targetCurrency }}
+            <template v-if="rateError">暫時無法取得匯率</template>
+            <template v-else
+              >1 {{ form.baseCurrency }} ≈
+              {{ rates[form.targetCurrency] || '...' }}
+              {{ form.targetCurrency }}</template
+            >
           </p>
         </div>
         <button
@@ -134,8 +123,9 @@ const currentTarget = computed(() =>
             :class="{ 'animate-spin': loading }"
             class="text-[var(--travel-teal)]"
           />
-          <span class="text-[9px] font-bold text-[var(--travel-teal)] uppercase"
-            >更新匯率</span
+          <span
+            class="text-[9px] font-bold text-[var(--travel-teal)] uppercase"
+            >{{ rateError ? '重試' : '更新匯率' }}</span
           >
         </button>
       </div>
@@ -169,10 +159,7 @@ const currentTarget = computed(() =>
             <button
               type="button"
               aria-label="清除換算金額"
-              @click="
-                form.targetAmount = '';
-                updateBaseAmount();
-              "
+              @click="form.targetAmount = ''"
               class="flex h-12 w-12 items-center justify-center rounded-xl text-slate-400 transition-transform duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--travel-coral)] active:rotate-180"
             >
               <RotateCcw :size="22" />
@@ -242,7 +229,7 @@ const currentTarget = computed(() =>
             <div
               class="text-2xl font-black tracking-tighter text-white tabular-nums flex-1 text-right drop-shadow-lg"
             >
-              {{ form.baseAmount || '0.00' }}
+              {{ baseAmount }}
             </div>
           </div>
           <Coins
@@ -281,7 +268,7 @@ const currentTarget = computed(() =>
       :model-value="showPicker"
       title="選擇幣別"
       :description="
-        pickingType === 'base' ? '選擇輸入金額的貨幣' : '選擇要換算成的貨幣'
+        pickingType === 'target' ? '選擇輸入金額的貨幣' : '選擇要換算成的貨幣'
       "
       @update:model-value="showPicker = $event"
     >

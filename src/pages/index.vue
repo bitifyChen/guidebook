@@ -121,6 +121,12 @@ const visualLabel = computed(() =>
       : '旅程片刻'
 );
 
+const departureDate = computed(() => {
+  const date = travelStore.config.find((day) => Number(day.day) === 1)?.date;
+  return date && dayjs(date).isAfter(travelStore.now, 'day') ? date : '';
+});
+const firstStop = computed(() => travelStore.allItinerary[0]);
+
 const weather = ref({});
 const getWeather = async () => {
   const tripContext = tripStore.context;
@@ -227,7 +233,8 @@ onMounted(() => {
         class="relative flex h-full flex-col justify-end px-5 pb-5 pt-36 text-white"
       >
         <p class="text-[11px] font-bold tracking-[.22em] text-white/80">
-          {{ visualLabel }}
+          {{ visualLabel
+          }}<span v-if="visualItem.day"> · D{{ visualItem.day }}</span>
         </p>
         <h2 class="mt-2 text-[27px] leading-tight font-black tracking-tight">
           {{ visualItem.location }}
@@ -236,14 +243,25 @@ onMounted(() => {
           class="mt-3 flex items-center justify-between gap-3 border-t border-white/30 pt-3"
         >
           <p class="text-sm font-semibold">
-            {{ visualItem.startTime || '--:--' }}
-            <span class="mx-1 text-white/60">—</span>
-            {{ visualItem.endTime || '--:--' }}
+            <template v-if="!visualItem.parentId">
+              {{ visualItem.startTime }}
+              <template
+                v-if="
+                  visualItem.endTime &&
+                  visualItem.endTime !== visualItem.startTime
+                "
+              >
+                — {{ visualItem.endTime }}</template
+              >
+            </template>
           </p>
           <router-link
-            to="/itinerary"
+            :to="{
+              path: '/itinerary',
+              query: { day: visualItem.day, stop: visualItem.id },
+            }"
             class="inline-flex min-h-11 items-center gap-1 text-sm font-black"
-            >進入行程 <ChevronRight :size="17"
+            >查看這一站 <ChevronRight :size="17"
           /></router-link>
         </div>
       </div>
@@ -337,8 +355,15 @@ onMounted(() => {
       @change="packingProgress = getPackingProgress($event)"
     />
 
-    <!-- 原有的行程區塊保持不變 -->
-    <section>
+    <section v-if="departureDate" class="rounded-2xl bg-white p-5">
+      <h3 class="font-bold text-slate-800">
+        {{ dayjs(departureDate).format('M 月 D 日') }} 出發
+      </h3>
+      <p v-if="firstStop" class="mt-2 text-sm text-slate-600">
+        第一站 · {{ firstStop.location }} {{ firstStop.startTime }}
+      </p>
+    </section>
+    <section v-else>
       <div class="flex justify-between items-center mb-4">
         <h3 class="font-bold text-slate-800">
           {{ currentTransit ? '正在路程中' : '目前行程' }}
@@ -416,7 +441,7 @@ onMounted(() => {
         目前沒有進行中的行程
       </div>
     </section>
-    <section>
+    <section v-if="!departureDate">
       <div class="flex justify-between items-center mb-4">
         <h3 class="font-bold text-slate-800">下一個行程</h3>
       </div>

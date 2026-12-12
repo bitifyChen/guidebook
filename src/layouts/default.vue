@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, provide, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   LayoutDashboard,
@@ -135,9 +135,15 @@ const triggerHaptic = (type = 'light') => {
   else if (type === 'medium') window.navigator.vibrate(20);
 };
 
-const navigate = (path) => {
+const joinPrompt = ref(null);
+provide('joinPrompt', joinPrompt);
+const navigate = async (item) => {
+  joinPrompt.value = null;
   triggerHaptic('light');
-  router.push(path);
+  await router.push(item.path);
+  if (!tripStore.currentTripId && item.path !== '/settings' && route.path.toLowerCase() === '/settings') {
+    joinPrompt.value = { label: item.label };
+  }
 };
 
 const handleScroll = () => {
@@ -256,7 +262,7 @@ const indicatorStyle = computed(() => {
         <button
           v-for="item in visibleMenuItems"
           :key="item.name"
-          @click="navigate(item.path)"
+          @click="navigate(item)"
           :aria-current="isPageActive(item) ? 'page' : undefined"
           :class="[
             'nav-tab flex flex-col items-center gap-1 transition-all duration-300 relative z-10 min-h-11 py-[4px] w-full',

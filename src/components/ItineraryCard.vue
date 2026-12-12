@@ -243,14 +243,15 @@ const startSheetPointer = (event) => {
     event.target,
     'pointer'
   );
-  if (activeSheetGesture) {
-    event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  }
 };
 const moveSheetPointer = (event) => {
   if (activeSheetGesture?.kind !== 'pointer') return;
   moveSheetGesture(event.clientX, event.clientY, event);
+  // Preserve the handle's native click until the pointer starts dragging.
+  const surface = event.currentTarget;
+  if (event.defaultPrevented && !surface.hasPointerCapture?.(event.pointerId)) {
+    surface.setPointerCapture?.(event.pointerId);
+  }
 };
 const finishSheetPointer = (event) => {
   if (activeSheetGesture?.kind !== 'pointer') return;
@@ -285,10 +286,10 @@ const finishSheetTouch = (event) => {
 const cancelSheetTouch = () => {
   if (activeSheetGesture?.kind === 'touch') cancelSheetGesture();
 };
-const toggleSheet = () => {
+const toggleSheet = (event) => {
   if (sheetHandleDragged) {
     sheetHandleDragged = false;
-    return;
+    if (event.detail !== 0) return;
   }
   sheetExpanded.value = !sheetExpanded.value;
 };
@@ -727,6 +728,11 @@ const galleryModules = [Zoom];
     <div
       v-if="item"
       class="relative flex h-full flex-col overflow-hidden bg-[var(--travel-paper)]"
+      @pointerdown="startSheetPointer"
+      @pointermove="moveSheetPointer"
+      @pointerup="finishSheetPointer"
+      @pointercancel="cancelSheetPointer"
+      @pointerleave="cancelSheetPointer"
       @touchstart="startSheetTouch"
       @touchmove="moveSheetTouch"
       @touchend="finishSheetTouch"
@@ -751,10 +757,6 @@ const galleryModules = [Zoom];
         v-if="item.cover"
         class="detail-hero w-full overflow-hidden"
         @dragstart.prevent
-        @pointerdown="startSheetPointer"
-        @pointermove="moveSheetPointer"
-        @pointerup="finishSheetPointer"
-        @pointercancel="cancelSheetPointer"
         :class="[
           hasImmersiveCover
             ? 'absolute inset-0 bg-[#0b4552]'
@@ -835,10 +837,6 @@ const galleryModules = [Zoom];
               }
             : undefined
         "
-        @pointerdown="startSheetPointer"
-        @pointermove="moveSheetPointer"
-        @pointerup="finishSheetPointer"
-        @pointercancel="cancelSheetPointer"
         :class="[
           hasImmersiveCover
             ? 'detail-scroll--immersive absolute inset-x-0 bottom-0 z-10 rounded-t-[28px] bg-white'
@@ -1181,6 +1179,7 @@ const galleryModules = [Zoom];
                 :src="imageUrl(img)"
                 :crossorigin="imageCrossOrigin(img)"
                 :alt="`${item.location || '景點'}照片 ${idx + 1}`"
+                :loading="Math.abs(idx - galleryIndex) <= 1 ? 'eager' : 'lazy'"
                 @error="retryImage(img)"
               />
             </div>

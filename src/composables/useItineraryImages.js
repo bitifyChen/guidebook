@@ -24,13 +24,14 @@ export function useItineraryImages() {
   const baseUrl = (source) => getItineraryImageUrl(source, refreshToken);
 
   const imageUrl = (source) =>
-    getItineraryImageUrl(source, retries.get(baseUrl(source)) || refreshToken);
+    getItineraryImageUrl(source, refreshToken, retries.get(baseUrl(source)));
 
   const retryImage = (source) => {
     const original = baseUrl(source);
-    if (!source || retries.has(original)) return false;
-    const token = `retry-${Date.now()}`;
-    if (getItineraryImageUrl(source, token) === source) return false;
+    if (!source || !navigator.onLine || retries.has(original)) return false;
+    const token = String(Date.now());
+    if (getItineraryImageUrl(source, refreshToken, token) === original)
+      return false;
     retries.set(original, token);
     return true;
   };

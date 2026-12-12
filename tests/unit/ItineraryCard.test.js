@@ -30,7 +30,7 @@ describe('traveler itinerary card', () => {
     expect(deferred.getComponent({ name: 'ElImage' }).props('lazy')).toBe(true);
     await image.get('img').trigger('error');
     const retriedImage = priority.getComponent({ name: 'ElImage' });
-    expect(retriedImage.props('src')).toContain('_gb_image=retry-');
+    expect(retriedImage.props('src')).toContain('_gb_retry=');
     priority.unmount();
     deferred.unmount();
   });

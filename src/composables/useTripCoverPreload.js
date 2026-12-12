@@ -2,6 +2,7 @@ import { onScopeDispose, ref } from 'vue';
 import { useItineraryImages } from '@/composables/useItineraryImages';
 import {
   getCachedItineraryImageUrls,
+  getItineraryImageCacheKey,
   getItineraryImageCacheName,
   getItineraryImageCrossOrigin,
 } from '@/utils/itineraryImageCache';
@@ -81,7 +82,7 @@ export function useTripCoverPreload() {
     if (signal.aborted) return;
 
     const missing = cacheableSources.filter(
-      (source) => !cached.has(new URL(imageUrl(source)).href)
+      (source) => !cached.has(getItineraryImageCacheKey(imageUrl(source)))
     );
     totalCount.value = cacheableSources.length;
     readyCount.value = cacheableSources.length - missing.length;

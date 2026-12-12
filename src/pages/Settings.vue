@@ -68,6 +68,19 @@ const travelStore = useTravelStore();
 const expensesStore = useExpensesStore();
 
 const inviteCode = ref('');
+const joinPrompt = inject('joinPrompt', ref(null));
+const codeInput = ref(null);
+const attemptedCode = ref(false);
+const codeHint = computed(() => {
+  const remaining = 6 - inviteCode.value.trim().length;
+  if (attemptedCode.value && remaining > 0) return '還差 ' + remaining + ' 位，請輸入完整代碼。';
+  if (joinPrompt.value && !inviteCode.value && !tripStore.currentTripId) return '要查看' + joinPrompt.value.label + '，請先輸入 6 位代碼。';
+  return '';
+});
+watch(joinPrompt, (prompt) => {
+  attemptedCode.value = false;
+  if (prompt) codeInput.value?.focus();
+}, { flush: 'post', immediate: true });
 const isClaiming = ref(false);
 const isRefreshing = ref(false);
 const isClearingImageCache = ref(false);
@@ -704,7 +717,12 @@ const handleUpdateProfile = async () => {
 
 const handleClaim = async () => {
   if (isClaiming.value) return;
-  if (!inviteCode.value.trim()) return await appAlert('請輸入邀請碼');
+  if (inviteCode.value.trim().length !== 6) {
+    attemptedCode.value = true;
+    codeInput.value?.focus();
+    return;
+  }
+  attemptedCode.value = false;
 
   isClaiming.value = true;
   try {
@@ -1042,7 +1060,9 @@ const disableNotificationForCurrentTrip = async () => {
           </div>
           <div class="relative">
             <input
+              ref="codeInput"
               v-model="inviteCode"
+              :aria-describedby="codeHint ? 'join-code-hint' : undefined"
               type="text"
               autocapitalize="characters"
               autocomplete="off"
@@ -1059,6 +1079,7 @@ const disableNotificationForCurrentTrip = async () => {
               <Ticket :size="20" />
             </div>
           </div>
+          <p v-if="codeHint" id="join-code-hint" role="status" class="text-sm font-semibold text-[var(--travel-teal)]">{{ codeHint }}</p>
           <button
             @click="handleClaim"
             :disabled="isClaiming || !inviteCode"
@@ -1082,8 +1103,7 @@ const disableNotificationForCurrentTrip = async () => {
         class="bg-white p-6 rounded-[32px] border border-slate-100 space-y-4"
       >
         <p class="text-xs font-bold text-slate-500 leading-relaxed px-1">
-          輸入你拿到的 6
-          碼即可加入旅程。登入後可在不同裝置同步你的旅程與個人資料。
+          有旅程或個人代碼，就能直接加入。Google 登入為選用。
         </p>
         <button
           v-if="!userStore.user"
@@ -1096,7 +1116,9 @@ const disableNotificationForCurrentTrip = async () => {
         </button>
         <div class="relative">
           <input
+            ref="codeInput"
             v-model="inviteCode"
+            :aria-describedby="codeHint ? 'join-code-hint' : undefined"
             type="text"
             autocapitalize="characters"
             autocomplete="off"
@@ -1111,6 +1133,7 @@ const disableNotificationForCurrentTrip = async () => {
             <Ticket :size="20" />
           </div>
         </div>
+        <p v-if="codeHint" id="join-code-hint" role="status" class="text-sm font-semibold text-[var(--travel-teal)]">{{ codeHint }}</p>
         <button
           @click="handleClaim"
           :disabled="isClaiming || !inviteCode"

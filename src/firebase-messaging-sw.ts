@@ -1,12 +1,13 @@
 /// <reference lib="webworker" />
 import { createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
-import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies';
+import { CacheFirst } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 import { clientsClaim } from 'workbox-core';
 import { initializeApp } from 'firebase/app';
 import { getMessaging, onBackgroundMessage } from 'firebase/messaging/sw';
+import { ItineraryImageStrategy } from './services/itineraryImageStrategy';
 import {
   EXTERNAL_IMAGE_CACHE,
   IMGBB_IMAGE_CACHE,
@@ -38,9 +39,9 @@ registerRoute(
     request.destination === 'image' &&
     request.mode === 'cors' &&
     url.origin === 'https://i.ibb.co',
-  new CacheFirst({
+  new ItineraryImageStrategy({
     cacheName: IMGBB_IMAGE_CACHE,
-    fetchOptions: { cache: 'no-cache' },
+    fetchOptions: { cache: 'reload' },
     plugins: [
       {
         fetchDidSucceed: async ({ response }) =>
@@ -48,17 +49,16 @@ registerRoute(
       },
       new ExpirationPlugin({
         maxEntries: 160,
-        maxAgeSeconds: 60 * 60 * 24 * 30,
       }),
     ],
   })
 );
 
-// 舊頁面的圖片可能以不透明回應載入，讓它們繼續背景更新。
+// 舊頁面的不透明圖片與新版已驗證的照片使用不同快取。
 registerRoute(
   ({ request, url }) =>
     request.destination === 'image' && url.origin === 'https://i.ibb.co',
-  new StaleWhileRevalidate({
+  new CacheFirst({
     cacheName: LEGACY_IMGBB_IMAGE_CACHE,
     fetchOptions: { cache: 'no-cache' },
     plugins: [
@@ -80,13 +80,27 @@ registerRoute(
 );
 
 registerRoute(
-  ({ url }) => url.origin === 'https://firebasestorage.googleapis.com',
-  new CacheFirst({
+  ({ request, url }) =>
+    request.destination === 'image' &&
+    url.origin === 'https://firebasestorage.googleapis.com',
+  new ItineraryImageStrategy({
     cacheName: EXTERNAL_IMAGE_CACHE,
+    fetchOptions: { cache: 'reload' },
     plugins: [
+      {
+        fetchDidSucceed: async ({ response }) => {
+          if (
+            response.type === 'opaque' ||
+            (response.ok &&
+              response.headers.get('content-type')?.startsWith('image/'))
+          ) {
+            return response;
+          }
+          throw new Error(`Storage image request failed (${response.status})`);
+        },
+      },
       new ExpirationPlugin({
         maxEntries: 100,
-        maxAgeSeconds: 60 * 60 * 24 * 30, // 30 Days
       }),
       new CacheableResponsePlugin({
         statuses: [0, 200],

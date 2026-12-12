@@ -105,7 +105,7 @@ describe('trip cover preload', () => {
     await preload.start([cover('stop')]);
     images[0].onerror();
     await Promise.resolve();
-    expect(images[1].src).toContain('_gb_image=retry-');
+    expect(images[1].src).toContain('_gb_retry=');
     await preload.start([cover('next')]);
     expect(images[1].src).toBe('');
     expect(preload.readyCount.value).toBe(0);
@@ -115,8 +115,9 @@ describe('trip cover preload', () => {
   });
 
   it('opens immediately when all covers are cached', async () => {
-    cached = [cover('d1'), cover('d2')];
-    await preload.start(cached);
+    const covers = [cover('d1'), cover('d2')];
+    cached = [covers[0], `${covers[1]}?_gb_image=retry-1000`];
+    await preload.start(covers);
     expect(preload.readyCount.value).toBe(2);
     expect(preload.isWaitingForCovers.value).toBe(false);
     expect(images).toHaveLength(0);
