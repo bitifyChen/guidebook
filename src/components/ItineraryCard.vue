@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   Clock,
   X,
@@ -67,7 +67,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['adjust-timing']);
-const { imageUrl, retryImage } = useItineraryImages();
+const { imageUrl, retryImage, imageCrossOrigin } = useItineraryImages();
 
 const drawerVisible = ref(false);
 const cardCover = ref(null);
@@ -406,8 +406,8 @@ const handleDetailPopstate = (event) => {
     setDetailVisible(false);
   }
 };
-onMounted(() => window.addEventListener('popstate', handleDetailPopstate));
-onUnmounted(() => {
+const listenForDetailHistory = () => window.addEventListener('popstate', handleDetailPopstate);
+const cleanUpDetail = () => {
   coverTransitionRequest++;
   activeCoverTransition?.skipTransition();
   document.documentElement.classList.remove(
@@ -417,6 +417,18 @@ onUnmounted(() => {
   );
   window.clearTimeout(gallerySwipeTimer);
   window.removeEventListener('popstate', handleDetailPopstate);
+};
+onMounted(listenForDetailHistory);
+onActivated(listenForDetailHistory);
+onDeactivated(() => {
+  cleanUpDetail();
+  activeCoverTransition = null;
+  ownsDetailHistory = false;
+  sharedCoverActive.value = false;
+  drawerVisible.value = false;
+});
+onUnmounted(() => {
+  cleanUpDetail();
   if (drawerVisible.value) unlockScroll();
 });
 
@@ -593,6 +605,7 @@ const galleryModules = [Zoom];
         >
           <el-image
             :src="imageUrl(item.cover)"
+            :crossorigin="imageCrossOrigin(item.cover)"
             fit="cover"
             :lazy="!eagerCover"
             @error="retryImage(item.cover)"
@@ -706,7 +719,10 @@ const galleryModules = [Zoom];
     :lock-scroll="false"
     :close-on-press-escape="!galleryVisible"
     class="itinerary-detail-drawer frontend-contained-drawer"
-    :class="{ 'shared-cover-active': sharedCoverActive }"
+    :class="{
+      'shared-cover-active': sharedCoverActive,
+      'detail-is-open': drawerVisible,
+    }"
   >
     <div
       v-if="item"
@@ -748,6 +764,7 @@ const galleryModules = [Zoom];
         <el-image
           ref="detailCover"
           :src="imageUrl(item.cover)"
+          :crossorigin="imageCrossOrigin(item.cover)"
           fit="cover"
           @error="retryImage(item.cover)"
           class="w-full h-full"
@@ -1038,6 +1055,7 @@ const galleryModules = [Zoom];
                 >
                   <el-image
                     :src="imageUrl(img)"
+                    :crossorigin="imageCrossOrigin(img)"
                     fit="cover"
                     lazy
                     class="h-full w-full"
@@ -1161,6 +1179,7 @@ const galleryModules = [Zoom];
             <div class="swiper-zoom-container">
               <img
                 :src="imageUrl(img)"
+                :crossorigin="imageCrossOrigin(img)"
                 :alt="`${item.location || '景點'}照片 ${idx + 1}`"
                 @error="retryImage(img)"
               />
@@ -1291,8 +1310,10 @@ const galleryModules = [Zoom];
   transform: translateX(3px);
 }
 
-.detail-hero {
+.detail-is-open .detail-hero {
   animation: detail-photo-enter 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.detail-hero {
   touch-action: none;
 }
 .detail-hero :deep(.el-image__inner) {
@@ -1306,8 +1327,10 @@ const galleryModules = [Zoom];
 .detail-scroll {
   overscroll-behavior: contain;
 }
-.detail-scroll--immersive {
+.detail-is-open .detail-scroll--immersive {
   animation: detail-panel-enter 350ms 40ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.detail-scroll--immersive {
   box-shadow: 0 -18px 42px rgba(7, 39, 48, 0.14);
   transition: top 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1330,10 +1353,10 @@ const galleryModules = [Zoom];
 .detail-sheet {
   isolation: isolate;
 }
-.detail-info {
+.detail-is-open .detail-info {
   animation: detail-content-enter 300ms 50ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.detail-actions {
+.detail-is-open .detail-actions {
   animation: detail-content-enter 300ms 90ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 @keyframes detail-photo-enter {

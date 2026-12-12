@@ -105,7 +105,7 @@ const currentSubActivity = computed(() => travelStore.currentSubActivity);
 const currentTransit = computed(() => travelStore.currentTransit);
 const nextActivity = computed(() => travelStore.nextActivity);
 const nextSubActivity = computed(() => travelStore.nextSubActivity);
-const { imageUrl, retryImage } = useItineraryImages();
+const { imageUrl, retryImage, imageCrossOrigin } = useItineraryImages();
 const visualItem = computed(() =>
   getItineraryOverviewHero(
     travelStore.allItinerary,
@@ -214,6 +214,7 @@ onMounted(() => {
     >
       <img
         :src="imageUrl(visualItem.cover)"
+        :crossorigin="imageCrossOrigin(visualItem.cover)"
         :alt="visualItem.location || '旅程照片'"
         class="journey-hero-image absolute inset-0 h-full w-full object-cover"
         fetchpriority="high"

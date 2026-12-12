@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
-import { precacheAndRoute } from 'workbox-precaching';
-import { registerRoute } from 'workbox-routing';
+import { createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching';
+import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
@@ -10,6 +10,8 @@ import { getMessaging, onBackgroundMessage } from 'firebase/messaging/sw';
 import {
   EXTERNAL_IMAGE_CACHE,
   IMGBB_IMAGE_CACHE,
+  LEGACY_IMGBB_IMAGE_CACHE,
+  verifyImgBbImageResponse,
 } from './utils/itineraryImageCache';
 
 declare let self: ServiceWorkerGlobalScope;
@@ -23,12 +25,41 @@ self.addEventListener('message', (event) => {
 // 1. 讓 VitePWA 自動注入並快取本地靜態資源 (Index.html, JS, CSS 等)
 precacheAndRoute(self.__WB_MANIFEST);
 
-// 顯示既有快取的同時驗證 ImgBB 回應，讓暫時錯誤圖片之後能被替換。
+if (import.meta.env.PROD) {
+  registerRoute(
+    new NavigationRoute(createHandlerBoundToURL('/index.html'), {
+      denylist: [/^\/api(?:\/|$)/, /\/[^/?]+\.[^/?]+(?:\?|$)/],
+    })
+  );
+}
+
+registerRoute(
+  ({ request, url }) =>
+    request.destination === 'image' &&
+    request.mode === 'cors' &&
+    url.origin === 'https://i.ibb.co',
+  new CacheFirst({
+    cacheName: IMGBB_IMAGE_CACHE,
+    fetchOptions: { cache: 'no-cache' },
+    plugins: [
+      {
+        fetchDidSucceed: async ({ response }) =>
+          verifyImgBbImageResponse(response),
+      },
+      new ExpirationPlugin({
+        maxEntries: 160,
+        maxAgeSeconds: 60 * 60 * 24 * 30,
+      }),
+    ],
+  })
+);
+
+// 舊頁面的圖片可能以不透明回應載入，讓它們繼續背景更新。
 registerRoute(
   ({ request, url }) =>
     request.destination === 'image' && url.origin === 'https://i.ibb.co',
   new StaleWhileRevalidate({
-    cacheName: IMGBB_IMAGE_CACHE,
+    cacheName: LEGACY_IMGBB_IMAGE_CACHE,
     fetchOptions: { cache: 'no-cache' },
     plugins: [
       {

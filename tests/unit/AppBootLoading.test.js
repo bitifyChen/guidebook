@@ -1,36 +1,39 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
+import { inject, onMounted } from 'vue';
 import App from '@/App.vue';
 import { IMGBB_IMAGE_CACHE } from '@/utils/itineraryImageCache';
+import { tripEntryKey } from '@/services/tripEntry';
 
-const { tripStore, travelStore } = vi.hoisted(() => ({
-  tripStore: {
-    currentTripId: 'trip',
-    currentTrip: { title: '北海道' },
-    init: vi.fn(),
-  },
-  travelStore: {
-    init: vi.fn(),
-    setNow: vi.fn(),
-    currentDay: 1,
-    config: [{ day: 1 }],
-    itinerary: [{ cover: 'https://i.ibb.co/trip/cover.webp' }],
-    allItinerary: [],
-    getDayItinerary: () => [{ cover: 'https://i.ibb.co/trip/cover.webp' }],
-  },
-}));
+const { tripStore, travelStore, expensesStore, participantsStore } = vi.hoisted(
+  () => ({
+    tripStore: {
+      currentTripId: 'trip',
+      currentTrip: { title: '北海道' },
+      init: vi.fn(),
+    },
+    travelStore: {
+      init: vi.fn(),
+      setNow: vi.fn(),
+      currentDay: 1,
+      config: [{ day: 1 }],
+      itinerary: [{ cover: 'https://i.ibb.co/trip/cover.webp' }],
+      allItinerary: [],
+      getDayItinerary: () => [{ cover: 'https://i.ibb.co/trip/cover.webp' }],
+    },
+    expensesStore: { init: vi.fn() },
+    participantsStore: { init: vi.fn(), clear: vi.fn() },
+  })
+);
 
 vi.mock('@/store/tripStore', () => ({ useTripStore: () => tripStore }));
 vi.mock('@/store/travelStore', () => ({ useTravelStore: () => travelStore }));
 vi.mock('@/store/expensesStore', () => ({
-  useExpensesStore: () => ({ init() {} }),
+  useExpensesStore: () => expensesStore,
 }));
 vi.mock('@/store/participantsStore', () => ({
-  useParticipantsStore: () => ({ init() {} }),
-}));
-vi.mock('@/layouts/default.vue', () => ({
-  default: { template: '<main><slot /></main>' },
+  useParticipantsStore: () => participantsStore,
 }));
 vi.mock('@/layouts/admin.vue', () => ({
   default: { template: '<main><slot /></main>' },
@@ -119,6 +122,7 @@ it.each([
       onLine: true,
       serviceWorker: { controller: {} },
     });
+
     vi.stubGlobal('caches', {
       keys: async () => [IMGBB_IMAGE_CACHE],
       open: async () => ({
@@ -135,10 +139,77 @@ it.each([
     await router.push('/settings');
     wrapper = mount(App, { global: { plugins: [router] } });
     await flushPromises();
-    expect(wrapper.text()).toBe(expected);
+    expect(wrapper.get('.travel-page').text()).toBe(expected);
     expect(wrapper.find('.app-loading-screen').exists()).toBe(false);
 
     await router.push('/settings');
-    expect(wrapper.text()).toBe('我的');
+    expect(wrapper.get('.travel-page').text()).toBe('我的');
   }
 );
+
+it('preserves the itinerary cover element when switching to the wallet and back', async () => {
+  travelStore.init.mockResolvedValue(undefined);
+  const mounted = vi.fn();
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      {
+        path: '/itinerary',
+        component: {
+          name: 'Itinerary',
+          setup() {
+            onMounted(mounted);
+          },
+          template: '<img alt="北海道封面" src="/cover.webp">',
+        },
+      },
+      { path: '/wallet', component: { template: '<div>記帳</div>' } },
+    ],
+  });
+  await router.push('/itinerary');
+  wrapper = mount(App, { global: { plugins: [router] } });
+  await flushPromises();
+  const cover = wrapper.get('img').element;
+  await router.push('/wallet');
+  expect(wrapper.text()).toContain('記帳');
+  await router.push('/itinerary');
+  expect(wrapper.get('img').element).toBe(cover);
+  expect(mounted).toHaveBeenCalledTimes(1);
+});
+
+it('reuses the full screen after verification and opens the trip before wallet data is ready', async () => {
+  travelStore.init.mockResolvedValue(undefined);
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { template: '<div>北海道概覽</div>' } },
+      {
+        path: '/settings',
+        component: {
+          setup: () => ({ enterTrip: inject(tripEntryKey) }),
+          template: '<button @click="enterTrip()">完成驗證</button>',
+        },
+      },
+    ],
+  });
+  await router.push('/settings');
+  wrapper = mount(App, { global: { plugins: [router] } });
+  await flushPromises();
+
+  let finishItinerary;
+  travelStore.init.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishItinerary = resolve;
+    })
+  );
+  expensesStore.init.mockReturnValueOnce(new Promise(() => {}));
+  await wrapper.get('main button').trigger('click');
+  expect(wrapper.get('.app-loading-screen').text()).toContain('正在準備旅程');
+  expect(wrapper.get('.frontend-shell').attributes('inert')).toBeDefined();
+  expect(participantsStore.init).toHaveBeenCalledTimes(2);
+
+  finishItinerary();
+  await flushPromises();
+  expect(wrapper.get('.travel-page').text()).toBe('北海道概覽');
+  expect(wrapper.find('.app-loading-screen').exists()).toBe(false);
+});

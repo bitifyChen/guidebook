@@ -51,6 +51,15 @@
         letter-spacing: 0.18em;
         color: rgba(255, 255, 255, 0.84);
       }
+      .app-boot-retry {
+        min-height: 44px;
+        padding: 0 18px;
+        border: 1px solid rgba(255, 255, 255, 0.65);
+        border-radius: 22px;
+        color: #fff;
+        background: transparent;
+        font: inherit;
+      }
       .app-boot-spinner {
         width: 48px;
         height: 48px;
@@ -82,12 +91,25 @@
         <div class="app-boot-card">
           <div class="app-boot-spinner" aria-hidden="true"></div>
           <div class="app-boot-text">正在準備旅程</div>
+          <button class="app-boot-retry" type="button" hidden>重新載入</button>
         </div>
       </div>
     </div>
     <script>
+      const bootScreen = document.querySelector('[data-front-boot-screen]');
       if (location.pathname.startsWith('/admin')) {
-        document.querySelector('[data-front-boot-screen]')?.remove();
+        bootScreen?.remove();
+      } else {
+        const showRetry = () => {
+          if (!bootScreen?.isConnected) return;
+          bootScreen.querySelector('.app-boot-spinner').hidden = true;
+          bootScreen.querySelector('.app-boot-text').textContent =
+            '旅程尚未開啟，請重新載入。';
+          bootScreen.querySelector('.app-boot-retry').hidden = false;
+        };
+        bootScreen?.querySelector('.app-boot-retry').addEventListener('click', () => location.reload());
+        window.addEventListener('vite:preloadError', showRetry);
+        window.setTimeout(showRetry, 12000);
       }
     </script>
     <script type="module" src="/src/main.js"></script>

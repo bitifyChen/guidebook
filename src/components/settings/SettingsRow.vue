@@ -9,6 +9,7 @@ defineProps({
   statusTone: { type: String, default: 'neutral' },
   tone: { type: String, default: 'default' },
   busy: { type: Boolean, default: false },
+  disabled: { type: Boolean, default: false },
 });
 </script>
 
@@ -16,7 +17,7 @@ defineProps({
   <button
     type="button"
     class="settings-row flex min-h-[76px] w-full items-center gap-4 border-b border-slate-100 px-5 py-4 text-left last:border-b-0 disabled:opacity-60"
-    :disabled="busy"
+    :disabled="busy || disabled"
   >
     <span
       class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"

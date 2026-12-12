@@ -1,4 +1,5 @@
-export const IMGBB_IMAGE_CACHE = 'imgbb-images-v2';
+export const IMGBB_IMAGE_CACHE = 'imgbb-images-v3';
+export const LEGACY_IMGBB_IMAGE_CACHE = 'imgbb-images-v2';
 export const EXTERNAL_IMAGE_CACHE = 'external-images';
 export const IMAGE_REFRESH_KEY = 'guidebook_image_refresh';
 
@@ -20,6 +21,22 @@ export function getItineraryImageUrl(source, refreshToken) {
   if (url.searchParams.has('X-Goog-Signature')) return source;
   url.searchParams.set('_gb_image', refreshToken);
   return url.href;
+}
+
+export function getItineraryImageCrossOrigin(source) {
+  return getItineraryImageCacheName(source) === IMGBB_IMAGE_CACHE
+    ? 'anonymous'
+    : undefined;
+}
+
+export function verifyImgBbImageResponse(response) {
+  if (
+    response.status !== 200 ||
+    !response.headers.get('content-type')?.startsWith('image/')
+  ) {
+    throw new Error(`ImgBB image request failed (${response.status})`);
+  }
+  return response;
 }
 
 export async function getCachedItineraryImageUrls(
@@ -45,6 +62,7 @@ export async function clearItineraryImageCache(
   if (cacheStorage) {
     await Promise.all([
       cacheStorage.delete(IMGBB_IMAGE_CACHE),
+      cacheStorage.delete(LEGACY_IMGBB_IMAGE_CACHE),
       cacheStorage.delete(EXTERNAL_IMAGE_CACHE),
     ]);
   }

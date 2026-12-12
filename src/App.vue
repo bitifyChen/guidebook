@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted, computed, ref, watch } from 'vue';
+import { onMounted, onUnmounted, computed, provide, ref, watch } from 'vue';
 import { useTravelStore } from '@/store/travelStore';
 import { useExpensesStore } from '@/store/expensesStore';
 import { useParticipantsStore } from '@/store/participantsStore';
@@ -14,6 +14,7 @@ import AdminLayout from './layouts/admin.vue';
 import { setupItinerarySyncSignals } from '@/utils/itinerarySyncSignal';
 import PwaUpdatePrompt from '@/components/PwaUpdatePrompt.vue';
 import { startPwaUpdateChecks } from '@/services/pwaUpdate';
+import { tripEntryKey } from '@/services/tripEntry';
 import { useTripCoverPreload } from '@/composables/useTripCoverPreload';
 import {
   getItineraryOverviewHero,
@@ -43,12 +44,13 @@ const participantsStore = useParticipantsStore();
 const tripStore = useTripStore();
 let frontendStoresReady;
 let disposed = false;
-let manifestObjectUrl = '';
 let cleanupItinerarySyncSignals = () => {};
 let cleanupPwaUpdateChecks = () => {};
 
 let timer = null;
 const isAppBooting = ref(true);
+const isPreparingTrip = ref(false);
+const hasOpenedApp = ref(false);
 const isAdminLayout = computed(() => route.meta.layout === 'admin');
 const {
   isWaitingForCovers,
@@ -59,7 +61,16 @@ const {
   stop: stopCoverLoading,
 } = useTripCoverPreload();
 const shouldShowAppBoot = computed(
-  () => (isAppBooting.value || isWaitingForCovers.value) && !isAdminLayout.value
+  () =>
+    (isAppBooting.value || isPreparingTrip.value || isWaitingForCovers.value) &&
+    !isAdminLayout.value
+);
+watch(
+  shouldShowAppBoot,
+  (loading) => {
+    if (!loading) hasOpenedApp.value = true;
+  },
+  { immediate: true }
 );
 
 const initFrontendStores = () => {
@@ -72,43 +83,68 @@ const initFrontendStores = () => {
   return frontendStoresReady;
 };
 
-const updateAppIdentity = () => {
+const prepareCurrentCovers = () => {
+  const requestedDay = Number(route.query.day);
+  const day = travelStore.config.some(({ day }) => day === requestedDay)
+    ? requestedDay
+    : travelStore.currentDay || 1;
+  const overviewCover =
+    route.path === '/'
+      ? getItineraryOverviewHero(
+          travelStore.allItinerary,
+          travelStore.currentActivity,
+          travelStore.nextActivity
+        )?.cover
+      : null;
+  return preloadCovers(
+    getTripCoverUrls(
+      travelStore.itinerary,
+      travelStore.getDayItinerary(day),
+      overviewCover
+    )
+  );
+};
+
+provide(tripEntryKey, async ({ afterCovers } = {}) => {
+  const tripId = tripStore.currentTripId;
+  if (!tripId) return;
+
+  isPreparingTrip.value = true;
+  stopCoverLoading();
+  try {
+    participantsStore.clear();
+    frontendStoresReady = travelStore.init();
+    const participantsReady = participantsStore.init();
+    expensesStore.init();
+    await Promise.all([frontendStoresReady, participantsReady]);
+    if (disposed || tripStore.currentTripId !== tripId) return;
+    await router.replace('/');
+    if (disposed || tripStore.currentTripId !== tripId) return;
+    await prepareCurrentCovers();
+  } finally {
+    isPreparingTrip.value = false;
+  }
+
+  if (!afterCovers) return;
+  if (isWaitingForCovers.value) {
+    await new Promise((resolve) => {
+      const stop = watch(isWaitingForCovers, (waiting) => {
+        if (waiting) return;
+        stop();
+        resolve();
+      });
+    });
+  }
+  if (!disposed && tripStore.currentTripId === tripId) await afterCovers();
+});
+
+const updateAppTitle = () => {
   const appName = tripStore.currentTrip?.title || 'Guidebook';
   document.title = appName;
   const appleTitle = document.querySelector(
     'meta[name="apple-mobile-web-app-title"]'
   );
   if (appleTitle) appleTitle.setAttribute('content', appName);
-
-  const manifest = {
-    name: appName,
-    short_name: appName.slice(0, 12),
-    description: `${appName} 旅程手冊`,
-    id: '/settings',
-    start_url: '/',
-    scope: '/',
-    display: 'standalone',
-    theme_color: '#136A70',
-    background_color: '#136A70',
-    icons: [
-      { src: '/192.png', sizes: '192x192', type: 'image/png' },
-      { src: '/512.png', sizes: '512x512', type: 'image/png' },
-    ],
-  };
-  const nextUrl = URL.createObjectURL(
-    new Blob([JSON.stringify(manifest)], {
-      type: 'application/manifest+json',
-    })
-  );
-  let link = document.querySelector('link[rel="manifest"]');
-  if (!link) {
-    link = document.createElement('link');
-    link.rel = 'manifest';
-    document.head.appendChild(link);
-  }
-  link.href = nextUrl;
-  if (manifestObjectUrl) URL.revokeObjectURL(manifestObjectUrl);
-  manifestObjectUrl = nextUrl;
 };
 
 onMounted(async () => {
@@ -120,7 +156,7 @@ onMounted(async () => {
     if (disposed) return;
     await tripStore.init();
     if (disposed) return;
-    updateAppIdentity();
+    updateAppTitle();
     setupItinerarySyncSignals({ travelStore, tripStore })
       .then((cleanup) => {
         if (disposed) cleanup();
@@ -142,7 +178,8 @@ onMounted(async () => {
     }
 
     const isStandalone =
-      navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
+      navigator.standalone ||
+      window.matchMedia('(display-mode: standalone)').matches;
     if (
       isStandalone &&
       route.fullPath.toLowerCase() === '/settings' &&
@@ -152,25 +189,7 @@ onMounted(async () => {
       if (disposed || tripStore.currentTripId !== tripId) return;
     }
 
-    const requestedDay = Number(route.query.day);
-    const day = travelStore.config.some(({ day }) => day === requestedDay)
-      ? requestedDay
-      : travelStore.currentDay || 1;
-    const overviewCover =
-      route.path === '/'
-        ? getItineraryOverviewHero(
-            travelStore.allItinerary,
-            travelStore.currentActivity,
-            travelStore.nextActivity
-          )?.cover
-        : null;
-    await preloadCovers(
-      getTripCoverUrls(
-        travelStore.itinerary,
-        travelStore.getDayItinerary(day),
-        overviewCover
-      )
-    );
+    await prepareCurrentCovers();
   } catch (error) {
     console.warn('Unable to prepare the trip', error);
   } finally {
@@ -184,23 +203,40 @@ watch(isAdminLayout, (isAdmin) => {
 });
 watch(() => tripStore.currentTripId, stopCoverLoading);
 
-watch(
-  () => tripStore.currentTrip?.title,
-  () => updateAppIdentity()
-);
+watch(() => tripStore.currentTrip?.title, updateAppTitle);
 
 onUnmounted(() => {
   disposed = true;
   clearInterval(timer);
   cleanupItinerarySyncSignals();
   cleanupPwaUpdateChecks();
-  if (manifestObjectUrl) URL.revokeObjectURL(manifestObjectUrl);
 });
 </script>
 
 <template>
-  <component :is="currentLayout" v-if="!shouldShowAppBoot">
-    <router-view />
+  <component
+    :is="currentLayout"
+    v-if="hasOpenedApp || !shouldShowAppBoot"
+    :inert="shouldShowAppBoot || undefined"
+  >
+    <router-view v-slot="{ Component }">
+      <Transition
+        name="travel-page"
+        :css="currentLayout === DefaultLayout"
+        mode="out-in"
+      >
+        <KeepAlive include="Itinerary" :max="1">
+          <component
+            :is="Component"
+            :key="
+              route.path.toLowerCase() === '/itinerary'
+                ? tripStore.currentTripId
+                : undefined
+            "
+          />
+        </KeepAlive>
+      </Transition>
+    </router-view>
   </component>
   <IOSInstallPrompt v-if="!isAdminLayout" />
   <PwaUpdatePrompt />
@@ -208,7 +244,11 @@ onUnmounted(() => {
     <div v-if="shouldShowAppBoot" class="app-loading-screen">
       <div class="app-loading-card">
         <div class="app-loading-spinner" aria-hidden="true"></div>
-        <div v-if="isAppBooting" class="app-loading-text" role="status">
+        <div
+          v-if="isAppBooting || isPreparingTrip"
+          class="app-loading-text"
+          role="status"
+        >
           正在準備旅程
         </div>
         <div v-else class="app-loading-text">
@@ -224,7 +264,7 @@ onUnmounted(() => {
           </span>
         </div>
         <button
-          v-if="isWaitingForCovers && !isAppBooting"
+          v-if="isWaitingForCovers && !isAppBooting && !isPreparingTrip"
           class="app-loading-skip"
           type="button"
           @click="skipCoverLoading"
@@ -242,6 +282,30 @@ body {
   width: 100%;
   overflow-x: hidden;
   overflow-y: auto;
+}
+
+.travel-page-enter-active,
+.travel-page-leave-active {
+  transition:
+    opacity 180ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.travel-page-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.travel-page-leave-to {
+  opacity: 0;
+  transform: translateY(-5px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .travel-page-enter-active,
+  .travel-page-leave-active {
+    transition: none;
+  }
 }
 
 .app-loading-screen {

@@ -1,6 +1,6 @@
 <script setup>
 import { appAlert, appConfirm } from '@/services/dialog';
-import { computed, ref, onMounted, watch } from 'vue';
+import { computed, inject, ref, onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUserStore } from '@/store/userStore';
 import { useParticipantsStore } from '@/store/participantsStore';
@@ -26,6 +26,7 @@ import { loginWithGoogle } from '@/api/auth';
 import { uploadImage } from '@/api/storage';
 import { lockScroll, unlockScroll } from '@/utils/scrollLock';
 import { clearItineraryImageCache } from '@/utils/itineraryImageCache';
+import { tripEntryKey } from '@/services/tripEntry';
 import app from '@/firebase/index.js';
 import { getAuth } from 'firebase/auth';
 import PackingList from '@/components/PackingList.vue';
@@ -59,6 +60,7 @@ import {
 } from '@/services/pwaUpdate';
 
 const router = useRouter();
+const enterTrip = inject(tripEntryKey);
 const userStore = useUserStore();
 const participantsStore = useParticipantsStore();
 const tripStore = useTripStore();
@@ -341,13 +343,6 @@ const handleInstallClick = async () => {
   }
 };
 
-const reloadTripData = async (force = false) => {
-  await tripStore.init();
-  await participantsStore.init({ force });
-  await travelStore.init({ force });
-  await expensesStore.init({ force });
-};
-
 const clearTripCaches = () => {
   Object.keys(localStorage)
     .filter((key) => key.startsWith('guidebook_') && key.endsWith('_cache'))
@@ -457,11 +452,16 @@ const loadUserTrips = async () => {
 const switchUserTrip = async (row, options = {}) => {
   await tripStore.switchTrip(row.trip.id);
   userStore.setLocalParticipant(row.participant.id);
-  clearTripCaches();
-  await reloadTripData(true);
   isTripPickerOpen.value = false;
-  if (options.redirect !== false) {
-    router.push('/');
+  if (options.redirect === false) {
+    participantsStore.clear();
+    await Promise.all([
+      participantsStore.init(),
+      travelStore.init(),
+      expensesStore.init(),
+    ]);
+  } else {
+    await enterTrip();
   }
 };
 
@@ -471,24 +471,30 @@ const selectTripFromPicker = async (row) => {
     return;
   }
 
-  const { participant, profile } = pendingTripSelection.value;
-  await tripStore.switchTrip(row.trip.id);
-  await participantsStore.updateParticipant(participant.id, {
-    isClaimed: true,
-    uid: profile.uid || participant.uid || null,
-    name: participant.name || profile.name || profile.email || '旅伴',
-    avatar: participant.avatar || profile.avatar || '',
-  });
-  userStore.setLocalParticipant(participant.id);
-  pendingTripSelection.value = null;
-  tripPickerHint.value = '';
-  inviteCode.value = '';
-  clearTripCaches();
-  await reloadTripData(true);
-  await loadUserTrips();
-  await loadCurrentTrackingSetup();
-  isTripPickerOpen.value = false;
-  router.push('/');
+  if (isClaiming.value) return;
+  isClaiming.value = true;
+  try {
+    const { participant, profile } = pendingTripSelection.value;
+    await tripStore.switchTrip(row.trip.id);
+    await participantsStore.updateParticipant(participant.id, {
+      isClaimed: true,
+      uid: profile.uid || participant.uid || null,
+      name: participant.name || profile.name || profile.email || '旅伴',
+      avatar: participant.avatar || profile.avatar || '',
+    });
+    userStore.setLocalParticipant(participant.id);
+    pendingTripSelection.value = null;
+    tripPickerHint.value = '';
+    inviteCode.value = '';
+    isTripPickerOpen.value = false;
+    const entry = enterTrip();
+    isClaiming.value = false;
+    await entry;
+  } catch (error) {
+    await appAlert(error.message);
+  } finally {
+    isClaiming.value = false;
+  }
 };
 
 const closeTripPicker = () => {
@@ -697,6 +703,7 @@ const handleUpdateProfile = async () => {
 };
 
 const handleClaim = async () => {
+  if (isClaiming.value) return;
   if (!inviteCode.value.trim()) return await appAlert('請輸入邀請碼');
 
   isClaiming.value = true;
@@ -726,29 +733,18 @@ const handleClaim = async () => {
     }
 
     if (res.status === 200) {
-      if (res.mode === 'publicTrip') {
-        await appAlert('已進入行程瀏覽。');
-      } else if (res.participant?.id) {
+      if (res.participant?.id) {
         userStore.setLocalParticipant(res.participant.id);
-        const message =
-          res.mode === 'existingParticipantTrip'
-            ? '已切換至此旅程。'
-            : res.mode === 'participantJoinedTrip'
-              ? '已加入此旅程。'
-              : res.mode === 'guestParticipant'
-                ? '已加入旅程。'
-                : '已綁定身份。';
-        await appAlert(message);
       }
 
       inviteCode.value = '';
-      clearTripCaches();
-      await reloadTripData(true);
-      await loadUserTrips();
-      if (res.mode === 'guestParticipant' && res.isNewParticipant) {
-        await promptNotificationAfterNewParticipant();
-      }
-      router.push('/');
+      const entry = enterTrip({
+        afterCovers: res.mode === 'guestParticipant' && res.isNewParticipant
+          ? promptNotificationAfterNewParticipant
+          : undefined,
+      });
+      isClaiming.value = false;
+      await entry;
     } else if (res.status === 300 && res.mode === 'participantTripSelection') {
       pendingTripSelection.value = {
         participant: res.participant,
@@ -1048,6 +1044,11 @@ const disableNotificationForCurrentTrip = async () => {
             <input
               v-model="inviteCode"
               type="text"
+              autocapitalize="characters"
+              autocomplete="off"
+              spellcheck="false"
+              enterkeyhint="go"
+              @keyup.enter="handleClaim"
               placeholder="輸入 6 位代碼"
               class="settings-accent-focus w-full bg-slate-50 border-none rounded-2xl p-4 pr-12 font-mono font-black text-slate-700 placeholder:text-slate-300 transition-all outline-none"
               maxlength="6"
@@ -1097,6 +1098,11 @@ const disableNotificationForCurrentTrip = async () => {
           <input
             v-model="inviteCode"
             type="text"
+            autocapitalize="characters"
+            autocomplete="off"
+            spellcheck="false"
+            enterkeyhint="go"
+            @keyup.enter="handleClaim"
             placeholder="輸入 6 位代碼"
             class="settings-accent-focus w-full bg-slate-50 border-none rounded-2xl p-4 pr-12 font-mono font-black text-slate-700 placeholder:text-slate-300 transition-all outline-none"
             maxlength="6"
@@ -1219,13 +1225,15 @@ const disableNotificationForCurrentTrip = async () => {
           :icon="RefreshCw"
           title="重新載入"
           detail="重新開啟目前頁面"
-          :busy="isRefreshing || isClearingImageCache"
+          :disabled="isClearingImageCache"
+          :busy="isRefreshing"
           @click="handleReload"
         />
         <SettingsRow
           :icon="ImageOff"
           title="清除圖片快取"
           detail="重新向圖床下載行程照片"
+          :disabled="isRefreshing"
           :busy="isClearingImageCache"
           @click="handleClearImageCache"
         />

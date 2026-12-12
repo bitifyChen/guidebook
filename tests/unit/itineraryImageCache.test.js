@@ -6,6 +6,9 @@ import {
   getItineraryImageUrl,
   IMAGE_REFRESH_KEY,
   IMGBB_IMAGE_CACHE,
+  LEGACY_IMGBB_IMAGE_CACHE,
+  getItineraryImageCrossOrigin,
+  verifyImgBbImageResponse,
 } from '@/utils/itineraryImageCache';
 
 const image = 'https://i.ibb.co/sample/spot.jpg';
@@ -33,6 +36,7 @@ describe('itinerary image refresh', () => {
     await clearItineraryImageCache(cacheStorage, localStorage);
     expect(cacheStorage.delete.mock.calls).toEqual([
       [IMGBB_IMAGE_CACHE],
+      [LEGACY_IMGBB_IMAGE_CACHE],
       [EXTERNAL_IMAGE_CACHE],
     ]);
     const { imageUrl } = useItineraryImages();
@@ -64,5 +68,21 @@ describe('itinerary image refresh', () => {
     expect(getItineraryImageUrl('https://example.org/photo.jpg', '1234')).toBe(
       'https://example.org/photo.jpg'
     );
+  });
+
+  it('reads ImgBB response status and excludes an error delivered as PNG', () => {
+    const headers = { 'content-type': 'image/png' };
+    const imageResponse = new Response('image bytes', { status: 200, headers });
+    const unavailable = new Response('error image bytes', {
+      status: 503,
+      headers,
+    });
+
+    expect(getItineraryImageCrossOrigin(image)).toBe('anonymous');
+    expect(
+      getItineraryImageCrossOrigin('https://example.org/photo.jpg')
+    ).toBeUndefined();
+    expect(verifyImgBbImageResponse(imageResponse)).toBe(imageResponse);
+    expect(() => verifyImgBbImageResponse(unavailable)).toThrow('503');
   });
 });

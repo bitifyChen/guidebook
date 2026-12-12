@@ -3,6 +3,7 @@ import { useItineraryImages } from '@/composables/useItineraryImages';
 import {
   getCachedItineraryImageUrls,
   getItineraryImageCacheName,
+  getItineraryImageCrossOrigin,
 } from '@/utils/itineraryImageCache';
 
 const PARALLEL_DOWNLOADS = 4;
@@ -14,6 +15,8 @@ function requestCover(url, priority, signal) {
     const image = new Image();
     const timeout = setTimeout(cancel, COVER_TIMEOUT_MS);
     image.fetchPriority = priority;
+    const crossOrigin = getItineraryImageCrossOrigin(url);
+    if (crossOrigin) image.crossOrigin = crossOrigin;
 
     function finish(result) {
       clearTimeout(timeout);

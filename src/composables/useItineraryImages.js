@@ -1,8 +1,11 @@
 import { reactive } from 'vue';
 import {
   getItineraryImageUrl,
+  getItineraryImageCrossOrigin,
   IMAGE_REFRESH_KEY,
 } from '@/utils/itineraryImageCache';
+
+const retries = reactive(new Map());
 
 const getRefreshToken = () => {
   try {
@@ -18,18 +21,23 @@ const getRefreshToken = () => {
 
 export function useItineraryImages() {
   const refreshToken = getRefreshToken();
-  const retries = reactive(new Map());
+  const baseUrl = (source) => getItineraryImageUrl(source, refreshToken);
 
   const imageUrl = (source) =>
-    getItineraryImageUrl(source, retries.get(source) || refreshToken);
+    getItineraryImageUrl(source, retries.get(baseUrl(source)) || refreshToken);
 
   const retryImage = (source) => {
-    if (!source || retries.has(source)) return false;
+    const original = baseUrl(source);
+    if (!source || retries.has(original)) return false;
     const token = `retry-${Date.now()}`;
     if (getItineraryImageUrl(source, token) === source) return false;
-    retries.set(source, token);
+    retries.set(original, token);
     return true;
   };
 
-  return { imageUrl, retryImage };
+  return {
+    imageUrl,
+    retryImage,
+    imageCrossOrigin: getItineraryImageCrossOrigin,
+  };
 }

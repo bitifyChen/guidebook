@@ -235,15 +235,9 @@ const indicatorStyle = computed(() => {
             : undefined
         "
       >
-        <Transition name="travel-page" mode="out-in">
-          <div
-            :key="route.path"
-            class="travel-page"
-            :class="{ 'h-full': route.meta?.fullBleed }"
-          >
-            <slot />
-          </div>
-        </Transition>
+        <div class="travel-page" :class="{ 'h-full': route.meta?.fullBleed }">
+          <slot />
+        </div>
       </div>
     </main>
 
@@ -336,21 +330,6 @@ const indicatorStyle = computed(() => {
   mix-blend-mode: normal;
   text-shadow: none;
 }
-.travel-page-enter-active,
-.travel-page-leave-active {
-  transition:
-    opacity 180ms ease,
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.travel-page-enter-from {
-  opacity: 0;
-  transform: translateY(10px);
-}
-.travel-page-leave-to {
-  opacity: 0;
-  transform: translateY(-5px);
-}
-
 /* 滾動條優化 */
 :deep(.el-scrollbar__bar.is-vertical) {
   width: 4px !important;
@@ -374,11 +353,5 @@ nav {
 .nav-container {
   /* 使用 cubic-bezier 增加一點點果凍感的回彈 */
   transition: all 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-}
-@media (prefers-reduced-motion: reduce) {
-  .travel-page-enter-active,
-  .travel-page-leave-active {
-    transition: none !important;
-  }
 }
 </style>

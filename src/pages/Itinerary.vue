@@ -1,6 +1,6 @@
 <script setup>
 import DataStatusNotice from '@/components/DataStatusNotice.vue';
-import { ref, watch, computed, nextTick } from 'vue';
+import { ref, watch, computed, nextTick, onDeactivated } from 'vue';
 import { useRoute } from 'vue-router';
 import ItineraryCard from '@/components/ItineraryCard.vue';
 import ItineraryTimingDrawer from '@/components/ItineraryTimingDrawer.vue';
@@ -13,6 +13,8 @@ import { calculateTimingAdjustment } from '@/utils/itineraryTiming';
 import { useItineraryImages } from '@/composables/useItineraryImages';
 import { getItineraryDayHero } from '@/utils/itineraryCovers';
 import { ElMessage } from 'element-plus';
+
+defineOptions({ name: 'Itinerary' });
 
 const EAGER_CARD_COUNT = 2;
 
@@ -30,6 +32,7 @@ const timingDrawer = ref({
   actualTime: '',
   isSaving: false,
 });
+onDeactivated(() => { timingDrawer.value.open = false; });
 const itinerary = computed(() => {
   const items = travelStore.dailyItinerary;
   return items.map((item, index) => {
@@ -80,7 +83,7 @@ const itineraryById = computed(
 );
 const dayHero = computed(() => getItineraryDayHero(itinerary.value));
 const heroImageFailed = ref(false);
-const { imageUrl, retryImage } = useItineraryImages();
+const { imageUrl, retryImage, imageCrossOrigin } = useItineraryImages();
 
 watch(
   [activeDay, () => dayHero.value?.cover],
@@ -297,6 +300,7 @@ const saveTimingAdjustment = async ({ actualTime, arrivalPolicy = '' }) => {
           <img
             v-if="dayHero && !heroImageFailed"
             :src="imageUrl(dayHero.cover)"
+            :crossorigin="imageCrossOrigin(dayHero.cover)"
             :alt="dayHero.location || '當日旅程照片'"
             class="absolute inset-0 h-full w-full object-cover object-[center_58%]"
             fetchpriority="high"
