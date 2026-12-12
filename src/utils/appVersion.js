@@ -67,38 +67,33 @@ export const resolveUpdatePrompt = ({
 
 export const runUpdateSequence = async ({
   registration,
-  activateWaitingWorker,
   waitForWaitingWorker,
-  waitForActivation,
+  activateWaitingWorker,
   reload,
   updateTimeoutMs = 6000,
-  activationTimeoutMs = 6000,
 }) => {
-  try {
-    if (registration?.update) {
+  if (!registration) return false;
+
+  if (!registration.waiting && registration.update) {
+    let timeout;
+    try {
       await Promise.race([
-        registration.update().catch(() => null),
-        new Promise((resolve) => setTimeout(resolve, updateTimeoutMs)),
+        registration.update(),
+        new Promise((resolve) => {
+          timeout = setTimeout(resolve, updateTimeoutMs);
+        }),
       ]);
+    } catch {
+      // An update can already be installing while the network check fails.
+    } finally {
+      clearTimeout(timeout);
     }
-  } catch {
-    // A failed update check must still fall back to one normal reload.
   }
 
-  const waitingWorker =
-    registration?.waiting ||
-    (registration ? await waitForWaitingWorker(registration) : null);
-
-  if (waitingWorker && activateWaitingWorker) {
-    const activation = Promise.resolve(waitForActivation()).catch(() => null);
-    await Promise.race([
-      Promise.resolve()
-        .then(() => activateWaitingWorker(false))
-        .catch(() => null),
-      new Promise((resolve) => setTimeout(resolve, activationTimeoutMs)),
-    ]);
-    await activation;
-  }
+  const worker =
+    registration.waiting || (await waitForWaitingWorker(registration));
+  if (!worker || !(await activateWaitingWorker(worker))) return false;
 
   reload();
+  return true;
 };

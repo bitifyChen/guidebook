@@ -23,7 +23,7 @@ const state = reactive({
 });
 
 let registration = null;
-let updateServiceWorker = null;
+let requestedWorker = null;
 let hasRegistered = false;
 let checkPromise = null;
 let updatePromise = null;
@@ -71,59 +71,57 @@ const reloadOnce = () => {
 
 const waitForWaitingWorker = (targetRegistration) =>
   new Promise((resolve) => {
-    if (targetRegistration.waiting) {
-      resolve(targetRegistration.waiting);
-      return;
-    }
-
-    let settled = false;
-    const finish = (worker = null) => {
-      if (settled) return;
-      settled = true;
+    let installing;
+    const finish = (worker) => {
       window.clearTimeout(timeoutId);
+      targetRegistration.removeEventListener('updatefound', observeWorker);
+      installing?.removeEventListener('statechange', checkWorker);
       resolve(worker);
     };
-    const observeWorker = (worker) => {
-      if (!worker) return;
-      if (worker.state === 'installed') {
-        finish(targetRegistration.waiting || worker);
-        return;
-      }
-      worker.addEventListener('statechange', () => {
-        if (worker.state === 'installed') {
-          finish(targetRegistration.waiting || worker);
-        }
-      });
+    const checkWorker = () => {
+      if (targetRegistration.waiting) finish(targetRegistration.waiting);
+      else if (installing?.state === 'redundant') finish(null);
+    };
+    const observeWorker = () => {
+      installing?.removeEventListener('statechange', checkWorker);
+      installing = targetRegistration.installing;
+      installing?.addEventListener('statechange', checkWorker);
+      checkWorker();
     };
     const timeoutId = window.setTimeout(() => finish(null), WAITING_TIMEOUT_MS);
-    observeWorker(targetRegistration.installing);
-    targetRegistration.addEventListener('updatefound', () => {
-      observeWorker(targetRegistration.installing);
-    });
+    targetRegistration.addEventListener('updatefound', observeWorker);
+    observeWorker();
   });
 
-const waitForActivation = () =>
+const activateWaitingWorker = (worker) =>
   new Promise((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timeoutId);
-      navigator.serviceWorker?.removeEventListener('controllerchange', finish);
-      window.removeEventListener('pagehide', finish);
-      resolve();
+    const serviceWorker = navigator.serviceWorker;
+    const checkController = () => {
+      if (serviceWorker.controller === worker) finish(true);
     };
-    const timeoutId = window.setTimeout(finish, ACTIVATION_TIMEOUT_MS);
-    navigator.serviceWorker?.addEventListener('controllerchange', finish, {
-      once: true,
-    });
-    window.addEventListener('pagehide', finish, { once: true });
+    const finish = (activated) => {
+      window.clearTimeout(timeoutId);
+      serviceWorker.removeEventListener('controllerchange', checkController);
+      resolve(activated);
+    };
+    const timeoutId = window.setTimeout(
+      () => finish(false),
+      ACTIVATION_TIMEOUT_MS
+    );
+    serviceWorker.addEventListener('controllerchange', checkController);
+    requestedWorker = worker;
+    try {
+      worker.postMessage({ type: 'SKIP_WAITING' });
+      checkController();
+    } catch {
+      finish(false);
+    }
   });
 
 export const registerPwaUpdateService = () => {
   if (hasRegistered || !('serviceWorker' in navigator)) return;
   hasRegistered = true;
-  updateServiceWorker = registerSW({
+  registerSW({
     immediate: true,
     onNeedRefresh() {
       checkForAppUpdate({ ignoreDismissal: true });
@@ -224,13 +222,20 @@ export const applyAppUpdate = () => {
           CHECK_TIMEOUT_MS
         );
       }
-      await runUpdateSequence({
+      if (
+        requestedWorker &&
+        navigator.serviceWorker.controller === requestedWorker
+      ) {
+        reloadOnce();
+        return;
+      }
+      const updated = await runUpdateSequence({
         registration,
-        activateWaitingWorker: updateServiceWorker,
+        activateWaitingWorker,
         waitForWaitingWorker,
-        waitForActivation,
         reload: reloadOnce,
       });
+      if (!updated) throw new Error('更新未完成，請確認連線後再試。');
     } catch (error) {
       state.error = error?.message || '更新失敗，請稍後再試。';
       state.status = ['optional', 'required'].includes(state.promptType)

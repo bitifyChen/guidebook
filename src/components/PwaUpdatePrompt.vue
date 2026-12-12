@@ -67,6 +67,7 @@ const update = async () => {
         </p>
         <p
           v-if="pwaUpdateState.error"
+          role="alert"
           class="mt-3 text-xs font-bold text-red-500"
         >
           {{ pwaUpdateState.error }}
@@ -90,7 +91,13 @@ const update = async () => {
           >
             <Loader2 v-if="isUpdating" :size="17" class="animate-spin" />
             <RefreshCw v-else :size="17" />
-            {{ isUpdating ? '正在更新' : '立即更新' }}
+            {{
+              isUpdating
+                ? '正在更新'
+                : pwaUpdateState.error
+                  ? '重試更新'
+                  : '立即更新'
+            }}
           </button>
         </div>
       </section>

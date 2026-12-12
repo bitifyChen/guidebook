@@ -55,70 +55,51 @@ describe('PWA app version policy', () => {
 });
 
 describe('PWA update sequence', () => {
-  it('activates a waiting worker and reloads once', async () => {
-    const update = vi.fn().mockResolvedValue(undefined);
-    const activateWaitingWorker = vi.fn().mockResolvedValue(undefined);
-    const waitForActivation = vi.fn().mockResolvedValue(undefined);
+  it('targets the waiting worker and reloads after it takes control', async () => {
+    const worker = {};
+    const update = vi.fn();
+    const activateWaitingWorker = vi.fn().mockResolvedValue(true);
     const reload = vi.fn();
-
-    await runUpdateSequence({
-      registration: { waiting: {}, update },
-      activateWaitingWorker,
-      waitForWaitingWorker: vi.fn(),
-      waitForActivation,
-      reload,
-    });
-
-    expect(update).toHaveBeenCalledOnce();
-    expect(activateWaitingWorker).toHaveBeenCalledWith(false);
-    expect(waitForActivation).toHaveBeenCalledOnce();
+    await expect(
+      runUpdateSequence({
+        registration: { waiting: worker, update },
+        activateWaitingWorker,
+        waitForWaitingWorker: vi.fn(),
+        reload,
+      })
+    ).resolves.toBe(true);
+    expect(update).not.toHaveBeenCalled();
+    expect(activateWaitingWorker).toHaveBeenCalledWith(worker);
     expect(reload).toHaveBeenCalledOnce();
   });
 
-  it('subscribes to activation before asking the waiting worker to activate', async () => {
-    const calls = [];
-    await runUpdateSequence({
-      registration: { waiting: {}, update: vi.fn().mockResolvedValue() },
-      activateWaitingWorker: async () => calls.push('activate'),
-      waitForWaitingWorker: vi.fn(),
-      waitForActivation: () => {
-        calls.push('listen');
-        return Promise.resolve();
-      },
-      reload: () => calls.push('reload'),
-    });
-
-    expect(calls).toEqual(['listen', 'activate', 'reload']);
-  });
-
-  it('still reloads once when a waiting worker rejects activation', async () => {
-    const reload = vi.fn();
-    await runUpdateSequence({
-      registration: { waiting: {}, update: vi.fn().mockResolvedValue() },
-      activateWaitingWorker: vi
-        .fn()
-        .mockRejectedValue(new Error('activation failed')),
-      waitForWaitingWorker: vi.fn(),
-      waitForActivation: vi.fn().mockResolvedValue(),
-      reload,
-    });
-
-    expect(reload).toHaveBeenCalledOnce();
-  });
-
-  it('falls back to one reload without a service worker registration', async () => {
+  it('keeps the current page when installation fails or times out', async () => {
     const reload = vi.fn();
     const activateWaitingWorker = vi.fn();
-
-    await runUpdateSequence({
-      registration: null,
-      activateWaitingWorker,
-      waitForWaitingWorker: vi.fn(),
-      waitForActivation: vi.fn(),
-      reload,
-    });
-
+    await expect(
+      runUpdateSequence({
+        registration: {
+          update: vi.fn().mockRejectedValue(new Error('offline')),
+        },
+        waitForWaitingWorker: vi.fn().mockResolvedValue(null),
+        activateWaitingWorker,
+        reload,
+      })
+    ).resolves.toBe(false);
     expect(activateWaitingWorker).not.toHaveBeenCalled();
-    expect(reload).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('keeps the current page when the waiting worker does not take control', async () => {
+    const reload = vi.fn();
+    await expect(
+      runUpdateSequence({
+        registration: { waiting: {} },
+        activateWaitingWorker: vi.fn().mockResolvedValue(false),
+        waitForWaitingWorker: vi.fn(),
+        reload,
+      })
+    ).resolves.toBe(false);
+    expect(reload).not.toHaveBeenCalled();
   });
 });
